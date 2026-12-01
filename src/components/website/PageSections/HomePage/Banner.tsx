@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { io, Socket } from "socket.io-client";
+import DOMPurify from "dompurify";
 import FloatingToolbar from "./Editor/FloatingToolbar";
 import TranslationModal from "./Editor/TranslationModal";
 import FirstVisitCelebration from "@/components/website/Common/FirstVisitCelebration";
@@ -213,7 +214,7 @@ export default function Banner() {
         setContent(doc.content || "");
         contentRef.current = doc.content || "";
         if (editorRef.current) {
-          editorRef.current.innerHTML = doc.content || "";
+          editorRef.current.innerHTML = DOMPurify.sanitize(doc.content || "");
           initializeCodeBlocks(editorRef.current, true);
         }
         setActiveId(id);
