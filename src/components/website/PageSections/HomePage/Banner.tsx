@@ -28,6 +28,7 @@ interface EditorDocument {
   lastModified: number;
   wasRenamed?: boolean;
   publishedUrl?: string;
+  pinned?: boolean;
 }
 
 const openDB = (): Promise<IDBDatabase> => {
@@ -72,6 +73,10 @@ export default function Banner() {
   const isInitialLoad = useRef(true);
   const socketRef = useRef<Socket | null>(null);
   const lastLiveSyncRef = useRef<Record<string, string>>({});
+  const activeIdRef = useRef<string | null>(activeId);
+  activeIdRef.current = activeId;
+  const contentRef = useRef<string>(content);
+  contentRef.current = content;
 
   // AI Translation State
   const [isTranslating, setIsTranslating] = useState(false);
@@ -97,9 +102,10 @@ export default function Banner() {
 
   const generateTitle = (html: string) => {
     const text = stripHtml(html);
-    const firstLine = text.trim().split("\n")[0];
-    if (!firstLine) return "Untitled";
-    return firstLine.slice(0, 30) + (firstLine.length > 30 ? "..." : "");
+    const firstLine = text.trim().split("\n").map((l) => l.trim()).filter(Boolean)[0];
+    if (!firstLine) return "Note";
+    const words = firstLine.split(/\s+/).filter(Boolean);
+    return words.length > 4 ? words.slice(0, 4).join(" ") + "..." : words.join(" ");
   };
 
   const getOrCreateWriterId = (): string => {
@@ -139,22 +145,46 @@ export default function Banner() {
     window.dispatchEvent(new CustomEvent('published-page-auto-synced', { detail: doc.publishedUrl }));
   };
 
-  const saveDocument = async (html: string) => {
-    if (!activeId) return;
+  const createDocInDB = async (title: string): Promise<EditorDocument> => {
+    const db = await openDB();
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    const newDoc: EditorDocument = { id, title, content: "", lastModified: now, pinned: false, wasRenamed: false };
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      store.add(newDoc);
+      tx.oncomplete = () => resolve(newDoc);
+      tx.onerror = () => reject(tx.error);
+    });
+  };
+
+  const saveDocument = async (html: string, targetDocId?: string) => {
+    let docId = targetDocId || activeIdRef.current || (typeof window !== "undefined" ? localStorage.getItem("active_doc_id") : null);
     try {
       const db = await openDB();
 
+      if (!docId) {
+        const newDoc = await createDocInDB("First Draft");
+        docId = newDoc.id;
+        activeIdRef.current = docId;
+        setActiveId(docId);
+        if (typeof window !== "undefined") {
+          localStorage.setItem("active_doc_id", docId);
+        }
+      }
+
       // First, get the current doc to check if it was manually renamed
-      const currentDoc = await getDocument(activeId) as EditorDocument | null;
+      const currentDoc = await getDocument(docId) as EditorDocument | null;
       const wasRenamed = currentDoc?.wasRenamed || false;
-      const existingTitle = currentDoc?.title || "Untitled";
+      const existingTitle = currentDoc?.title || "Note";
       const nextTitle = wasRenamed ? existingTitle : generateTitle(html);
 
       const transaction = db.transaction(STORE_NAME, "readwrite");
       const store = transaction.objectStore(STORE_NAME);
       await store.put({
         ...currentDoc,
-        id: activeId,
+        id: docId,
         content: html,
         title: nextTitle,
         lastModified: Date.now()
@@ -169,24 +199,37 @@ export default function Banner() {
     }
   };
 
-  const loadDocument = async (id: string) => {
-    const doc = await getDocument(id) as EditorDocument | null;
-    if (doc) {
-      setContent(doc.content);
-      if (editorRef.current) {
-        editorRef.current.innerHTML = doc.content;
-        initializeCodeBlocks(editorRef.current, true);
-      }
-      setActiveId(id);
-      localStorage.setItem("active_doc_id", id);
-    }
+  const flushSave = async () => {
+    const currentHtml = editorRef.current ? editorRef.current.innerHTML : contentRef.current;
+    const currentId = activeIdRef.current || (typeof window !== "undefined" ? localStorage.getItem("active_doc_id") : null);
+    if (!currentId && !currentHtml) return;
+    await saveDocument(currentHtml || "", currentId || undefined);
   };
 
-  useLayoutEffect(() => {
-    if (activeId) {
-      loadDocument(activeId);
+  const loadDocument = async (id: string) => {
+    try {
+      const doc = await getDocument(id) as EditorDocument | null;
+      if (doc) {
+        setContent(doc.content || "");
+        contentRef.current = doc.content || "";
+        if (editorRef.current) {
+          editorRef.current.innerHTML = doc.content || "";
+          initializeCodeBlocks(editorRef.current, true);
+        }
+        setActiveId(id);
+        activeIdRef.current = id;
+        if (typeof window !== "undefined") {
+          localStorage.setItem("active_doc_id", id);
+        }
+
+        const text = stripHtml(doc.content || "");
+        const count = text.trim() ? text.trim().split(/\s+/).length : 0;
+        window.dispatchEvent(new CustomEvent('word-count-update', { detail: count }));
+      }
+    } catch (err) {
+      console.error("Load Document Error:", err);
     }
-  }, [activeId]);
+  };
 
   useEffect(() => {
     if (isInitialLoad.current) {
@@ -359,10 +402,40 @@ export default function Banner() {
   useEffect(() => {
     const channel = new BroadcastChannel('editor-sync');
     channel.onmessage = (event) => {
-      if (event.data.type === 'SWITCH_DOC' && event.data.id) {
-        loadDocument(event.data.id);
+      if (event.data?.type === 'DOCS_UPDATED') {
+        window.dispatchEvent(new CustomEvent('editor-content-updated'));
       }
     };
+
+    const handleBeforeUnload = () => {
+      flushSave();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        flushSave();
+      }
+    };
+
+    const handleFlushSaveEvent = () => {
+      flushSave();
+    };
+
+    const handleSwitchDocEvent = async (e: Event) => {
+      const detail = (e as CustomEvent<{ id: string }>).detail;
+      if (detail?.id) {
+        if (detail.id === activeIdRef.current) return;
+        if (editorRef.current && activeIdRef.current) {
+          await saveDocument(editorRef.current.innerHTML, activeIdRef.current);
+        }
+        await loadDocument(detail.id);
+      }
+    };
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("editor-flush-save", handleFlushSaveEvent);
+    window.addEventListener("editor-switch-doc", handleSwitchDocEvent);
 
     const handleFontStyle = (e: Event) => {
       const style = (e as CustomEvent).detail || "draft";
@@ -418,14 +491,44 @@ export default function Banner() {
       socketRef.current = io(socketUrl);
     }
 
-    const savedId = localStorage.getItem("active_doc_id");
-    if (savedId) {
-      loadDocument(savedId);
-    }
+    const initActiveDoc = async () => {
+      try {
+        const savedId = localStorage.getItem("active_doc_id");
+        if (savedId) {
+          const doc = await getDocument(savedId) as EditorDocument | null;
+          if (doc) {
+            await loadDocument(savedId);
+            return;
+          }
+        }
+        const db = await openDB();
+        const tx = db.transaction(STORE_NAME, "readonly");
+        const store = tx.objectStore(STORE_NAME);
+        const req = store.getAll();
+        req.onsuccess = async () => {
+          const docs = req.result as EditorDocument[];
+          if (docs && docs.length > 0) {
+            docs.sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0));
+            await loadDocument(docs[0].id);
+          } else {
+            const newDoc = await createDocInDB("First Draft");
+            await loadDocument(newDoc.id);
+            window.dispatchEvent(new CustomEvent('editor-content-updated'));
+          }
+        };
+      } catch (e) {
+        console.error("Init Doc Error:", e);
+      }
+    };
+    initActiveDoc();
 
     return () => {
       channel.close();
       socketRef.current?.disconnect();
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("editor-flush-save", handleFlushSaveEvent);
+      window.removeEventListener("editor-switch-doc", handleSwitchDocEvent);
       window.removeEventListener("font-style-update", handleFontStyle);
       window.removeEventListener("editor-sound-update", handleSoundUpdate);
       window.removeEventListener("editor-draw-update", handleDrawUpdate);
@@ -604,6 +707,7 @@ export default function Banner() {
           contentEditable
           onInput={handleInput}
           onPaste={handlePaste}
+          onBlur={() => flushSave()}
           className={`w-full min-h-[60vh] outline-none text-[18px] md:text-[22px] leading-[1.8] font-${fontStyle} text-[var(--editor-text)] whitespace-pre-wrap transition-all duration-500 selection:bg-[var(--accent-color)] selection:text-[var(--editor-bg)]`}
           style={{ caretColor: 'var(--accent-color)' }}
           spellCheck="false"
