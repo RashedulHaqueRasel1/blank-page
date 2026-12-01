@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { io, Socket } from "socket.io-client";
-import { obfuscate, deobfuscate } from "@/utils/stealth";
+import DOMPurify from "dompurify";
 import FloatingToolbar from "@/components/website/PageSections/HomePage/Editor/FloatingToolbar";
 import TranslationModal from "@/components/website/PageSections/HomePage/Editor/TranslationModal";
 import DrawOverlay from "@/components/website/Common/DrawOverlay";
@@ -180,7 +180,6 @@ export default function ClientPublishedPage({ customUrl, initialData }: ClientPu
   // Settings Menu Dropdown States
   const [showDropdown, setShowDropdown] = useState(false);
   const [menuView, setMenuView] = useState("main");
-  const [clientIp, setClientIp] = useState("");
   const [showSubscribeModal, setShowSubscribeModal] = useState(false);
   const [subscribeEmail, setSubscribeEmail] = useState("");
   const [subscribeError, setSubscribeError] = useState("");
@@ -281,7 +280,7 @@ export default function ClientPublishedPage({ customUrl, initialData }: ClientPu
     setContent(newContent);
     syncedContentRef.current = newContent;
     if (editorRef.current && editorRef.current.innerHTML !== newContent) {
-      editorRef.current.innerHTML = newContent;
+      editorRef.current.innerHTML = DOMPurify.sanitize(newContent);
       restoreCaretOffset(caretOffset);
     }
     queueMicrotask(() => {
@@ -457,25 +456,10 @@ export default function ClientPublishedPage({ customUrl, initialData }: ClientPu
     }
   }, [content]);
 
-  useEffect(() => {
-    const fetchIp = async () => {
-      try {
-        const res = await fetch('/api/sync');
-        const data = await res.json();
-        if (data.session) {
-          setClientIp(atob(data.session));
-        }
-      } catch (err) {
-        console.error('Sync failed:', err);
-      }
-    };
-    fetchIp();
-  }, []);
-
   // Load content into editor when it is mounted and loaded
   useEffect(() => {
     if (editorRef.current && !hasLoadedRef.current && content && !isLocked) {
-      editorRef.current.innerHTML = content;
+      editorRef.current.innerHTML = DOMPurify.sanitize(content);
       initializeCodeBlocks(editorRef.current, pageData?.isEditable ?? false);
       hasLoadedRef.current = true;
     }
@@ -551,7 +535,7 @@ export default function ClientPublishedPage({ customUrl, initialData }: ClientPu
           headers: {
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ content: newContent, ip: clientIp }),
+          body: JSON.stringify({ content: newContent }),
         });
       } catch (err) {
         console.error("Auto-save failed:", err);

@@ -690,13 +690,6 @@ export default function Navbar() {
       showToast("Updating live page...", "info");
       const authorId = getOrCreateWriterId();
 
-      let activeIp = "";
-      try {
-        const res = await fetch('/api/sync');
-        const data = await res.json();
-        if (data.session) activeIp = atob(data.session);
-      } catch (err) { }
-
       const res = await fetch(`/api/pages/${activeDocPublishedUrl}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -704,7 +697,6 @@ export default function Navbar() {
           authorId,
           content: doc.content,
           title: doc.title,
-          ip: activeIp || undefined
         }),
       });
 

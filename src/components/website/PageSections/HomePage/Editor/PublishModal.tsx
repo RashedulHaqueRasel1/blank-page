@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Globe, Copy, Check, X, Shield, Clock, AlertCircle, Edit, Lock, ExternalLink, ChevronDown, Key, Eye, EyeOff, QrCode, Download } from "lucide-react";
 import QRCode from "qrcode";
+import DOMPurify from "dompurify";
 
 const EXPIRY_OPTIONS = [
   { value: "onetime", label: "One Time View" },
@@ -59,7 +60,6 @@ export default function PublishModal({ isOpen, onClose, editorContent, onPublish
   const [error, setError] = useState("");
   const [publishResult, setPublishResult] = useState<PublishResult | null>(null);
   const [copied, setCopied] = useState(false);
-  const [clientIp, setClientIp] = useState("");
   const [showExpiry, setShowExpiry] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const expiryRef = useRef<HTMLDivElement>(null);
@@ -86,16 +86,6 @@ export default function PublishModal({ isOpen, onClose, editorContent, onPublish
       setCopied(false);
       getOrCreateWriterId();
 
-      const fetchIp = async () => {
-        try {
-          const res = await fetch('/api/sync');
-          const data = await res.json();
-          if (data.session) setClientIp(atob(data.session));
-        } catch (err) {
-          console.error('Sync failed:', err);
-        }
-      };
-      fetchIp();
     }
   }, [isOpen]);
 
@@ -125,23 +115,12 @@ export default function PublishModal({ isOpen, onClose, editorContent, onPublish
     setError("");
 
     try {
-      let activeIp = clientIp;
-      if (!activeIp) {
-        try {
-          const res = await fetch('/api/sync');
-          const data = await res.json();
-          if (data.session) activeIp = atob(data.session);
-        } catch (err) {
-          console.error('Sync fallback failed:', err);
-        }
-      }
-
       // Automatically derive a clean title from the note content
       let noteTitle = "Note";
       if (editorContent && typeof window !== "undefined") {
         try {
           const tempDiv = document.createElement("div");
-          tempDiv.innerHTML = editorContent;
+          tempDiv.innerHTML = DOMPurify.sanitize(editorContent);
           const text = (tempDiv.textContent || tempDiv.innerText || "").trim();
           const firstLine = text.split("\n").map((l) => l.trim()).filter(Boolean)[0];
           if (firstLine) {
@@ -162,7 +141,6 @@ export default function PublishModal({ isOpen, onClose, editorContent, onPublish
         expiresHours: expiresHours === "never" || expiresHours === "onetime" ? 0 : Number(expiresHours),
         password: password || undefined,
         authorId: getOrCreateWriterId(),
-        ip: activeIp || undefined,
       };
 
       const response = await fetch(`/api/pages`, {

@@ -1,3 +1,5 @@
+import DOMPurify from "dompurify";
+
 const CODE_HINT_PATTERNS = [
   /^\s*[{[]/,
   /^\s*<\/?[a-z]/i,
@@ -379,7 +381,7 @@ export const handleCodeTabSwitch = (target: HTMLElement) => {
   if (!codeEditor || !renderedPreview) return false;
 
   if (tabMode === "preview") {
-    renderedPreview.innerHTML = renderMarkdownToHtml(codeEditor.value);
+    renderedPreview.innerHTML = DOMPurify.sanitize(renderMarkdownToHtml(codeEditor.value));
     renderedPreview.style.display = "block";
     if (codePreview) codePreview.style.display = "none";
     codeEditor.style.display = "none";
@@ -569,13 +571,13 @@ export const updateCodeBlockPresentation = (block: HTMLElement) => {
   if (!codeInput || !codeLabel) return;
 
   if (codePreview) {
-    codePreview.innerHTML = `<code>${highlightCode(codeInput.value)}</code>`;
+    codePreview.innerHTML = DOMPurify.sanitize(`<code>${highlightCode(codeInput.value)}</code>`);
   }
   codeLabel.textContent = detectCodeLabel(codeInput.value);
 
   const renderedPreview = block.querySelector<HTMLElement>("[data-code-rendered-preview]");
   if (renderedPreview && renderedPreview.style.display !== "none") {
-    renderedPreview.innerHTML = renderMarkdownToHtml(codeInput.value);
+    renderedPreview.innerHTML = DOMPurify.sanitize(renderMarkdownToHtml(codeInput.value));
   }
 
   syncCodeBlockLayout(block);
