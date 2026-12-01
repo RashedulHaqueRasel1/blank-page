@@ -4,7 +4,8 @@ import React, { useState, useEffect, useRef } from "react";
 import {
   Shield, Edit, AlertCircle, Clock, ArrowLeft, Loader2, Check,
   Volume2, VolumeX, MoreHorizontal, Palette, Type, ChevronLeft,
-  ChevronRight, Maximize2, Eye, EyeOff, Copy, SquarePen, FileText, Info, BellRing, X, Pencil, Eraser, Trash2, Download
+  ChevronRight, Maximize2, Eye, EyeOff, Copy, SquarePen, FileText, Info, BellRing, X, Pencil, Eraser, Trash2, Download,
+  QrCode, FileCode, AlignLeft
 } from "lucide-react";
 import Link from "next/link";
 import { io, Socket } from "socket.io-client";
@@ -12,9 +13,11 @@ import { obfuscate, deobfuscate } from "@/utils/stealth";
 import FloatingToolbar from "@/components/website/PageSections/HomePage/Editor/FloatingToolbar";
 import TranslationModal from "@/components/website/PageSections/HomePage/Editor/TranslationModal";
 import DrawOverlay from "@/components/website/Common/DrawOverlay";
+import QrCodeDisplayModal from "@/components/website/Common/QrCodeDisplayModal";
 import { TYPING_LANGUAGES } from "@/lib/typing-test";
 import { copyCodeBlockFromTarget, createCodeBlockHtml, deleteCodeBlockFromTarget, handleCodeTabSwitch, initializeCodeBlocks, isLikelyCodeSnippet, syncCodeBlockScroll, updateCodeBlockPresentation } from "@/lib/code-blocks";
 import { getTextareaSelectionRect } from "@/lib/textarea-selection";
+import { exportToPdf, exportToMarkdown, exportToPlainText } from "@/lib/export-utils";
 
 export interface ClientPublishedPageProps {
   customUrl: string;
@@ -188,6 +191,7 @@ export default function ClientPublishedPage({ customUrl, initialData }: ClientPu
   const [drawColor, setDrawColor] = useState("#ef4444");
   const [drawMode, setDrawMode] = useState<"draw" | "erase">("draw");
   const [drawClearSignal, setDrawClearSignal] = useState(0);
+  const [showQrModal, setShowQrModal] = useState(false);
 
   const toggleDrawColor = (nextColor: string) => {
     if (drawActive && drawMode === "draw" && drawColor === nextColor) {
@@ -804,6 +808,33 @@ export default function ClientPublishedPage({ customUrl, initialData }: ClientPu
     window.location.href = "/";
   };
 
+  const handleExportPdf = async () => {
+    setShowDropdown(false);
+    setMenuView("main");
+    const content = pageData?.content || (editorRef.current ? editorRef.current.innerHTML : "");
+    if (!content.trim()) return;
+    const title = pageData?.title && pageData.title !== "Untitled" && pageData.title !== "Untitled Note" ? pageData.title : "Note";
+    await exportToPdf(title, content);
+  };
+
+  const handleExportMarkdown = () => {
+    setShowDropdown(false);
+    setMenuView("main");
+    const content = pageData?.content || (editorRef.current ? editorRef.current.innerHTML : "");
+    if (!content.trim()) return;
+    const title = pageData?.title && pageData.title !== "Untitled" && pageData.title !== "Untitled Note" ? pageData.title : "Note";
+    exportToMarkdown(title, content);
+  };
+
+  const handleExportPlainText = () => {
+    setShowDropdown(false);
+    setMenuView("main");
+    const content = pageData?.content || (editorRef.current ? editorRef.current.innerHTML : "");
+    if (!content.trim()) return;
+    const title = pageData?.title && pageData.title !== "Untitled" && pageData.title !== "Untitled Note" ? pageData.title : "Note";
+    exportToPlainText(title, content);
+  };
+
   const handleSubscribe = async () => {
     const email = subscribeEmail.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -1065,43 +1096,42 @@ export default function ClientPublishedPage({ customUrl, initialData }: ClientPu
 
       {/* Top Header Bar */}
       <header
-        className="w-full h-14 border-b flex items-center justify-between px-4 md:px-8 xl:px-12 fixed top-0 left-0 backdrop-blur-md z-50 transition-colors duration-300"
+        className="w-full h-14 border-b flex items-center justify-between px-3 sm:px-6 lg:px-10 fixed top-0 left-0 backdrop-blur-md z-50 transition-colors duration-300"
         style={{
           background: "var(--navbar-bg)",
           borderColor: "var(--border-color)",
         }}
       >
-        <div className="flex items-center gap-3">
+        {/* Left Side: Navigation & New Document */}
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           <Link
             href="/"
-            className="p-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 opacity-55 hover:opacity-100 transition-all cursor-pointer"
+            className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/5 opacity-60 hover:opacity-100 transition-all cursor-pointer"
+            title="Go to Blank Notes"
           >
             <ArrowLeft size={16} strokeWidth={2} className="text-[var(--editor-text)]" />
           </Link>
-          <span className="text-[12px] font-extrabold tracking-wider uppercase opacity-40 text-[var(--editor-text)] hidden sm:inline">
+
+          <button
+            onClick={handleCreateDocumentRedirect}
+            className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/5 opacity-60 hover:opacity-100 transition-all cursor-pointer"
+            title="New document"
+          >
+            <SquarePen size={16} strokeWidth={1.8} className="text-[var(--editor-text)]" />
+          </button>
+
+          <span className="text-[12px] font-extrabold tracking-wider uppercase opacity-40 text-[var(--editor-text)] hidden md:inline ml-1">
             Blank Notes Shared
           </span>
         </div>
 
         {/* Action Controls & Metadata Tags */}
-        <div className="flex items-center gap-2 sm:gap-4 text-[#666] dark:text-[#aaa]">
-          <button
-            onClick={handleCreateDocumentRedirect}
-            className="inline-flex items-center justify-center rounded-full p-2.5 transition-all cursor-pointer hover:opacity-90"
-            style={{
-              background: "color-mix(in srgb, var(--editor-text) 6%, transparent)",
-              color: "var(--editor-text)",
-              border: "1px solid color-mix(in srgb, var(--border-color) 92%, transparent)",
-            }}
-            title="New document"
-          >
-            <SquarePen size={15} />
-          </button>
-
+        <div className="flex items-center gap-1.5 sm:gap-2.5 text-[#666] dark:text-[#aaa] shrink-0">
+          {/* Copy Full Page Button */}
           <button
             onClick={handlePageCopy}
             disabled={!plainTextContent.trim()}
-            className="inline-flex items-center gap-2 rounded-full px-2.5 lg:px-3.5 py-2 text-[11px] sm:text-[12px] font-bold transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            className="h-8 px-2.5 sm:px-3 rounded-full inline-flex items-center justify-center gap-1.5 text-[11px] sm:text-[12px] font-semibold transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0"
             style={{
               background: pageCopied
                 ? "color-mix(in srgb, #22c55e 14%, transparent)"
@@ -1111,57 +1141,68 @@ export default function ClientPublishedPage({ customUrl, initialData }: ClientPu
             }}
             title="Copy full page text"
           >
-            {pageCopied ? <Check size={14} /> : <Copy size={14} />}
-            <span className="hidden lg:inline">{pageCopied ? "Copied" : "Copy Page"}</span>
+            {pageCopied ? <Check size={13} strokeWidth={2.5} /> : <Copy size={13} strokeWidth={1.8} />}
+            <span className="hidden sm:inline">{pageCopied ? "Copied" : "Copy"}</span>
+          </button>
+
+          {/* QR Code Button */}
+          <button
+            onClick={() => setShowQrModal(true)}
+            className="h-8 px-2.5 sm:px-3 rounded-full inline-flex items-center justify-center gap-1.5 text-[11px] sm:text-[12px] font-semibold transition-all cursor-pointer hover:opacity-90 shrink-0"
+            style={{
+              background: "color-mix(in srgb, var(--editor-text) 6%, transparent)",
+              color: "var(--editor-text)",
+              border: "1px solid color-mix(in srgb, var(--border-color) 92%, transparent)",
+            }}
+            title="Show note QR Code"
+          >
+            <QrCode size={13} strokeWidth={1.8} />
+            <span className="hidden sm:inline">QR Code</span>
           </button>
 
           {/* Expiration Tag */}
           {pageData.expiresAt && (
-            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-orange-500/10 text-orange-500 text-[10px] font-bold">
-              <Clock size={12} />
-              <span>{timeLeft || "Calculating..."}</span>
+            <div
+              className="h-8 px-2.5 rounded-full bg-orange-500/10 text-orange-500 text-[10px] sm:text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              title="Time until this page expires"
+            >
+              <Clock size={11} strokeWidth={2} />
+              <span className="whitespace-nowrap">{timeLeft || "Expiring"}</span>
             </div>
           )}
 
           {/* One-Time View Tag */}
           {pageData.oneTimeView && (
-            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-red-500/10 text-red-500 text-[10px] font-bold">
-              <Shield size={12} />
-              <span className="hidden sm:inline">One Time View</span>
+            <div
+              className="h-8 px-2.5 rounded-full bg-red-500/10 text-red-500 text-[10px] sm:text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              title="One-Time View"
+            >
+              <Shield size={11} strokeWidth={2} />
+              <span className="hidden sm:inline whitespace-nowrap">One Time</span>
             </div>
           )}
 
-          {/* Access Control Status Tag */}
-          <div className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[10px] font-bold ${pageData.isEditable
-            ? "bg-green-500/10 text-green-600"
-            : "bg-indigo-500/10 text-indigo-500"
-            }`}>
-            {pageData.isEditable ? <Edit size={12} /> : <Shield size={12} />}
+          {/* Access Control & Sync Status Tag (Unified) */}
+          <div
+            className={`h-8 px-2.5 rounded-full text-[10px] sm:text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+              pageData.isEditable
+                ? "bg-green-500/10 text-green-600 dark:text-green-400"
+                : "bg-indigo-500/10 text-indigo-500"
+            }`}
+            title={pageData.isEditable ? (isSaving ? "Saving..." : "Editable (Synced)") : "View Only"}
+          >
+            {pageData.isEditable ? <Edit size={11} strokeWidth={2} /> : <Shield size={11} strokeWidth={2} />}
             <span className="hidden sm:inline">{pageData.isEditable ? "Editable" : "View Only"}</span>
+            {pageData.isEditable && (
+              isSaving ? (
+                <Loader2 size={10} className="animate-spin text-green-600 dark:text-green-400" />
+              ) : (
+                <Check size={10} strokeWidth={2.5} className="opacity-70" />
+              )
+            )}
           </div>
 
-          {/* Auto-saving Status Tag */}
-          {pageData.isEditable && (
-            <div className={`flex items-center gap-1.5 text-[10px] font-semibold transition-opacity duration-300 ${isSaving ? "opacity-100 text-indigo-500" : "opacity-35 text-[var(--editor-text)]"
-              }`}>
-              {isSaving ? (
-                <>
-                  <Loader2 size={12} className="animate-spin" />
-                  <span className="hidden sm:inline">Saving...</span>
-                </>
-              ) : (
-                <>
-                  <Check size={12} />
-                  <span className="hidden sm:inline">Synced</span>
-                </>
-              )}
-            </div>
-          )}
-
-          {/* Separator line */}
-          <div className="hidden sm:block h-4 w-[1px] bg-[var(--border-color)] mx-1" />
-
-          {/* Keyboard typewriter sound toggle */}
+          {/* Keyboard typewriter sound toggle (desktop / tablet) */}
           {pageData.isEditable && (
             <button
               onClick={() => {
@@ -1169,28 +1210,35 @@ export default function ClientPublishedPage({ customUrl, initialData }: ClientPu
                 setSoundEnabled(val);
                 localStorage.setItem("typewriter-sound", String(val));
               }}
-              className="hover:text-black dark:hover:text-white transition-colors duration-200 cursor-pointer opacity-70 hover:opacity-100 text-[var(--editor-text)]"
+              className="hover:text-black dark:hover:text-white transition-colors cursor-pointer opacity-70 hover:opacity-100 text-[var(--editor-text)] hidden sm:flex items-center shrink-0 ml-0.5"
               title={soundEnabled ? "Disable sound" : "Enable sound"}
             >
-              {soundEnabled ? <Volume2 size={18} strokeWidth={1.5} /> : <VolumeX size={18} strokeWidth={1.5} />}
+              {soundEnabled ? <Volume2 size={16} strokeWidth={1.8} /> : <VolumeX size={16} strokeWidth={1.8} />}
             </button>
           )}
 
           {/* Word Count display */}
-          <span className="text-[13px] font-medium tracking-tight opacity-70 select-none text-[var(--editor-text)]">
+          <span className="text-[11px] sm:text-[12px] font-medium tracking-tight opacity-65 select-none text-[var(--editor-text)] whitespace-nowrap shrink-0 px-1">
             {wordCount}<span className="hidden sm:inline"> words</span><span className="inline sm:hidden">w</span>
           </span>
 
           {/* Settings/Themes/Fonts Dropdown */}
-          <div className="relative" ref={dropdownRef}>
+          <div className="relative shrink-0 flex items-center" ref={dropdownRef}>
             <button
               onClick={() => setShowDropdown(!showDropdown)}
-              className="hover:text-black dark:hover:text-white transition-colors duration-200 cursor-pointer text-[var(--editor-text)] opacity-70 hover:opacity-100"
+              className="h-8 w-8 rounded-lg flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/5 hover:text-black dark:hover:text-white transition-colors cursor-pointer text-[var(--editor-text)] opacity-70 hover:opacity-100"
+              title="Settings & Themes"
             >
-              <MoreHorizontal size={19} strokeWidth={1.5} />
+              <MoreHorizontal size={18} strokeWidth={1.5} />
             </button>
             {showDropdown && (
-              <div className="absolute right-0 mt-2 w-56 bg-[var(--navbar-bg)] backdrop-blur-2xl border border-[var(--border-color)] rounded-2xl shadow-2xl py-2 z-[60] overflow-hidden animate-in fade-in zoom-in duration-200">
+              <div
+                className="absolute right-0 top-full mt-3.5 w-56 rounded-2xl border shadow-2xl py-2 z-[100] overflow-hidden animate-in fade-in zoom-in-95 duration-200"
+                style={{
+                  background: "var(--editor-bg)",
+                  borderColor: "var(--border-color)",
+                }}
+              >
                 {menuView === "main" ? (
                   <>
                     <button
@@ -1223,6 +1271,13 @@ export default function ClientPublishedPage({ customUrl, initialData }: ClientPu
                       className="w-full text-left px-4 py-2.5 text-[13px] text-[var(--editor-text)] hover:bg-black/[0.03] dark:hover:bg-white/[0.03] flex items-center group cursor-pointer transition-colors"
                     >
                       <span className="flex items-center gap-3"><Pencil size={15} /> Draw</span>
+                      <ChevronRight size={14} className="ml-auto opacity-30 group-hover:opacity-60 transition-opacity" />
+                    </button>
+                    <button
+                      onClick={() => setMenuView("export")}
+                      className="w-full text-left px-4 py-2.5 text-[13px] text-[var(--editor-text)] hover:bg-black/[0.03] dark:hover:bg-white/[0.03] flex items-center group cursor-pointer transition-colors"
+                    >
+                      <span className="flex items-center gap-3"><Download size={15} /> Export</span>
                       <ChevronRight size={14} className="ml-auto opacity-30 group-hover:opacity-60 transition-opacity" />
                     </button>
                     <div className="h-[1px] bg-[var(--border-color)] my-1.5" />
@@ -1307,6 +1362,61 @@ export default function ClientPublishedPage({ customUrl, initialData }: ClientPu
                       className="w-full text-left px-4 py-2.5 text-[13px] text-[var(--editor-text)] hover:bg-black/[0.03] dark:hover:bg-white/[0.03] flex items-center gap-3 transition-colors cursor-pointer"
                     >
                       <Trash2 size={15} /> Clear drawings
+                    </button>
+                  </>
+                ) : menuView === "export" ? (
+                  <>
+                    <button
+                      onClick={() => setMenuView("main")}
+                      className="w-full text-left px-4 py-2.5 text-[13px] font-bold opacity-30 hover:bg-black/[0.03] dark:hover:bg-white/[0.03] flex items-center gap-3 transition-all cursor-pointer text-[var(--editor-text)]"
+                    >
+                      <ChevronLeft size={14} /> Export
+                    </button>
+                    <div className="h-[1px] bg-[var(--border-color)] my-1.5" />
+                    <button
+                      onClick={handleExportPdf}
+                      className="w-full text-left px-4 py-2.5 text-[13px] text-[var(--editor-text)] hover:bg-black/[0.03] dark:hover:bg-white/[0.03] flex items-center justify-between cursor-pointer transition-colors group"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="w-6 h-6 rounded-md flex items-center justify-center shrink-0 bg-red-500/10 text-red-500">
+                          <FileText size={14} />
+                        </div>
+                        <div>
+                          <span className="font-medium text-[13px]">PDF Document</span>
+                          <span className="text-[10px] block opacity-40">.pdf file</span>
+                        </div>
+                      </div>
+                      <Download size={13} className="opacity-30 group-hover:opacity-80 transition-opacity" />
+                    </button>
+                    <button
+                      onClick={handleExportMarkdown}
+                      className="w-full text-left px-4 py-2.5 text-[13px] text-[var(--editor-text)] hover:bg-black/[0.03] dark:hover:bg-white/[0.03] flex items-center justify-between cursor-pointer transition-colors group"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="w-6 h-6 rounded-md flex items-center justify-center shrink-0 bg-blue-500/10 text-blue-500">
+                          <FileCode size={14} />
+                        </div>
+                        <div>
+                          <span className="font-medium text-[13px]">Markdown</span>
+                          <span className="text-[10px] block opacity-40">.md file</span>
+                        </div>
+                      </div>
+                      <Download size={13} className="opacity-30 group-hover:opacity-80 transition-opacity" />
+                    </button>
+                    <button
+                      onClick={handleExportPlainText}
+                      className="w-full text-left px-4 py-2.5 text-[13px] text-[var(--editor-text)] hover:bg-black/[0.03] dark:hover:bg-white/[0.03] flex items-center justify-between cursor-pointer transition-colors group"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="w-6 h-6 rounded-md flex items-center justify-center shrink-0 bg-emerald-500/10 text-emerald-500">
+                          <AlignLeft size={14} />
+                        </div>
+                        <div>
+                          <span className="font-medium text-[13px]">Plain Text</span>
+                          <span className="text-[10px] block opacity-40">.txt file</span>
+                        </div>
+                      </div>
+                      <Download size={13} className="opacity-30 group-hover:opacity-80 transition-opacity" />
                     </button>
                   </>
                 ) : menuView === "more" ? (
@@ -1580,6 +1690,18 @@ export default function ClientPublishedPage({ customUrl, initialData }: ClientPu
           </div>
         </div>
       )}
+
+      {/* QR Code Display Modal */}
+      <QrCodeDisplayModal
+        isOpen={showQrModal}
+        onClose={() => setShowQrModal(false)}
+        url={typeof window !== "undefined" ? window.location.href : ""}
+        title={
+          pageData.title && pageData.title.toLowerCase() !== "untitled" && pageData.title.toLowerCase() !== "note"
+            ? pageData.title
+            : plainTextContent.trim().split("\n").map(l => l.trim()).filter(Boolean)[0] || "Note"
+        }
+      />
 
       <style jsx global>{`
         .font-draft { font-family: 'Inter', sans-serif; }

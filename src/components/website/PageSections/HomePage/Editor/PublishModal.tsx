@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { Globe, Copy, Check, X, Shield, Clock, AlertCircle, Edit, Lock, ExternalLink, ChevronDown, Key, Eye, EyeOff } from "lucide-react";
+import { Globe, Copy, Check, X, Shield, Clock, AlertCircle, Edit, Lock, ExternalLink, ChevronDown, Key, Eye, EyeOff, QrCode, Download } from "lucide-react";
+import QRCode from "qrcode";
 
 const EXPIRY_OPTIONS = [
   { value: "onetime", label: "One Time View" },
@@ -60,6 +61,7 @@ export default function PublishModal({ isOpen, onClose, editorContent, onPublish
   const [copied, setCopied] = useState(false);
   const [clientIp, setClientIp] = useState("");
   const [showExpiry, setShowExpiry] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const expiryRef = useRef<HTMLDivElement>(null);
 
   // Close expiry dropdown on outside click
@@ -97,7 +99,21 @@ export default function PublishModal({ isOpen, onClose, editorContent, onPublish
     }
   }, [isOpen]);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (publishResult?.customUrl && typeof window !== "undefined") {
+      const url = `${window.location.origin}/${publishResult.customUrl}`;
+      QRCode.toDataURL(url, {
+        width: 300,
+        margin: 2,
+        color: { dark: "#000000", light: "#ffffff" },
+        errorCorrectionLevel: "M",
+      })
+        .then(setQrDataUrl)
+        .catch((e) => console.error("QR Code Error:", e));
+    } else {
+      setQrDataUrl("");
+    }
+  }, [publishResult]);
 
   const handlePublish = async () => {
     if (customUrl.trim().length < 4) {
@@ -120,7 +136,25 @@ export default function PublishModal({ isOpen, onClose, editorContent, onPublish
         }
       }
 
+      // Automatically derive a clean title from the note content
+      let noteTitle = "Note";
+      if (editorContent && typeof window !== "undefined") {
+        try {
+          const tempDiv = document.createElement("div");
+          tempDiv.innerHTML = editorContent;
+          const text = (tempDiv.textContent || tempDiv.innerText || "").trim();
+          const firstLine = text.split("\n").map((l) => l.trim()).filter(Boolean)[0];
+          if (firstLine) {
+            const words = firstLine.split(/\s+/).filter(Boolean);
+            noteTitle = words.length > 4 ? words.slice(0, 4).join(" ") + "..." : words.join(" ");
+          }
+        } catch {
+          // fallback
+        }
+      }
+
       const payload = {
+        title: noteTitle,
         customUrl: customUrl.trim(),
         content: editorContent,
         isEditable,
@@ -165,6 +199,8 @@ export default function PublishModal({ isOpen, onClose, editorContent, onPublish
   const shareUrl = typeof window !== "undefined"
     ? `${window.location.origin}/${publishResult?.customUrl}`
     : `https://blank-page-v1.vercel.app/${publishResult?.customUrl}`;
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 flex items-end sm:items-center justify-center z-[300] animate-in fade-in duration-200">
@@ -487,6 +523,45 @@ export default function PublishModal({ isOpen, onClose, editorContent, onPublish
                   </div>
                 </div>
               </div>
+
+              {/* QR Code Card */}
+              {qrDataUrl && (
+                <div
+                  className="flex flex-col items-center gap-3 p-4 rounded-2xl border text-center"
+                  style={{
+                    borderColor: "var(--border-color)",
+                    background: "color-mix(in srgb, var(--editor-text) 2%, transparent)",
+                  }}
+                >
+                  <div className="p-3 rounded-2xl bg-white shadow-sm flex items-center justify-center">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={qrDataUrl}
+                      alt="Note QR Code"
+                      className="w-36 h-36 rounded-lg object-contain"
+                    />
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-[11px] opacity-45 flex items-center gap-1">
+                      <QrCode size={12} /> Scan with phone to open
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const a = document.createElement("a");
+                        a.href = qrDataUrl;
+                        a.download = `blank-notes-${publishResult.customUrl}.png`;
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                      }}
+                      className="text-[11px] font-bold text-[var(--accent-color)] hover:underline cursor-pointer flex items-center gap-1"
+                    >
+                      <Download size={12} /> Save QR Image
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Details */}
               <div

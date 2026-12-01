@@ -11,20 +11,22 @@ import {
   CloudUpload,
   SquareChevronRight,
   SquarePen,
-  CheckSquare,
   Info,
   FileExclamationPoint,
   BellRing,
   Search,
   Pencil,
   Eraser,
-  Square,
   Keyboard,
   FileCode,
   Code,
-  Download
+  Download,
+  QrCode,
+  AlignLeft
 } from "lucide-react";
 import PublishModal from "@/components/website/PageSections/HomePage/Editor/PublishModal";
+import QrCodeDisplayModal from "@/components/website/Common/QrCodeDisplayModal";
+import { exportToPdf, exportToMarkdown, exportToPlainText } from "@/lib/export-utils";
 
 const DB_NAME = "EditorDB";
 const STORE_NAME = "Documents";
@@ -222,7 +224,7 @@ const restoreDocsToDB = async (remoteDocs: EditorDocument[]): Promise<{ restored
 
     const sanitizeDoc = (doc: EditorDocument): EditorDocument => ({
       id: String(doc.id),
-      title: String(doc.title || "Untitled"),
+      title: String(doc.title || "Note"),
       content: String(doc.content || ""),
       lastModified: Number(doc.lastModified || Date.now()),
       pinned: Boolean(doc.pinned),
@@ -309,16 +311,19 @@ export default function Navbar() {
   const [drawColor, setDrawColor] = useState("#ef4444");
   const [drawMode, setDrawMode] = useState<"draw" | "erase">("draw");
   const [showDrawPalette, setShowDrawPalette] = useState(false);
-  const [sidebarSelectionMode, setSidebarSelectionMode] = useState(false);
-  const [selectedDraftIds, setSelectedDraftIds] = useState<string[]>([]);
-  const [selectedPublishedUrls, setSelectedPublishedUrls] = useState<string[]>([]);
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   const [renameModal, setRenameModal] = useState<{ isOpen: boolean; id: string; currentTitle: string; isPublished?: boolean }>({ isOpen: false, id: "", currentTitle: "", isPublished: false });
-  const [deleteModal, setDeleteModal] = useState<{ isOpen: boolean; id: string }>({ isOpen: false, id: "" });
+  const [deleteModal, setDeleteModal] = useState<{
+    isOpen: boolean;
+    id: string;
+    type: "draft" | "published";
+    title?: string;
+  }>({ isOpen: false, id: "", type: "draft", title: "" });
   const [pubActionsModal, setPubActionsModal] = useState<{ isOpen: boolean; page: PublishedPage | null; top: number; left: number }>({ isOpen: false, page: null, top: 0, left: 0 });
   const [newTitleValue, setNewTitleValue] = useState("");
   const [toast, setToast] = useState<{ show: boolean; message: string; type: "success" | "info" }>({ show: false, message: "", type: "success" });
-  const [bulkDeleteModal, setBulkDeleteModal] = useState<{ isOpen: boolean; type: "local" | "published"; ids: string[] }>({ isOpen: false, type: "local", ids: [] });
+  const [qrDisplayModal, setQrDisplayModal] = useState<{ isOpen: boolean; url: string; title: string }>({ isOpen: false, url: "", title: "" });
+  const [exportModal, setExportModal] = useState<{ isOpen: boolean; docId: string; title: string; content: string }>({ isOpen: false, docId: "", title: "", content: "" });
 
   // Publish Modal States
   const [isPublishOpen, setIsPublishOpen] = useState(false);
@@ -479,7 +484,7 @@ export default function Navbar() {
   });
   const filteredPublishedPages = publishedPages.filter((page) => {
     if (!normalizedSidebarSearch) return true;
-    const title = (page.title || "Untitled").toLowerCase();
+    const title = (page.title || "Note").toLowerCase();
     return (
       title.includes(normalizedSidebarSearch) ||
       page.customUrl.toLowerCase().includes(normalizedSidebarSearch)
@@ -568,30 +573,6 @@ export default function Navbar() {
     window.dispatchEvent(new CustomEvent("editor-draw-clear"));
   };
 
-  const resetSidebarSelection = () => {
-    setSidebarSelectionMode(false);
-    setSelectedDraftIds([]);
-    setSelectedPublishedUrls([]);
-  };
-
-  const toggleDraftSelection = (id: string) => {
-    setSelectedDraftIds((current) =>
-      current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
-    );
-  };
-
-  const togglePublishedSelection = (customUrl: string) => {
-    setSelectedPublishedUrls((current) =>
-      current.includes(customUrl) ? current.filter((item) => item !== customUrl) : [...current, customUrl]
-    );
-  };
-
-  const openBulkDeleteModal = () => {
-    const ids = sidebarTab === "local" ? selectedDraftIds : selectedPublishedUrls;
-    if (ids.length === 0) return;
-    setBulkDeleteModal({ isOpen: true, type: sidebarTab, ids });
-  };
-
   const getSidebarButtonStyle = (active = false) => ({
     color: "var(--editor-text)",
     background: active ? "color-mix(in srgb, var(--editor-text) 8%, transparent)" : "transparent",
@@ -663,7 +644,7 @@ export default function Navbar() {
 
       if (existingDoc) {
         await updateDocInDB(existingDoc.id, {
-          title: page.title || existingDoc.title || "Untitled Published Page",
+          title: page.title || existingDoc.title || "Note",
           content: data.data.content || "",
           wasRenamed: true,
           publishedUrl: page.customUrl,
@@ -678,7 +659,7 @@ export default function Navbar() {
       const now = Date.now();
       const newDoc = {
         id,
-        title: page.title || "Untitled Published Page",
+        title: page.title || "Note",
         content: data.data.content || "",
         lastModified: now,
         pinned: false,
@@ -739,32 +720,189 @@ export default function Navbar() {
     }
   };
 
-  const openDeleteModal = (customUrl: string) => {
-    setDeleteModal({ isOpen: true, id: customUrl });
+  const openDeleteDraftModal = (id: string, title?: string) => {
     setActiveMenuId(null);
+    setDeleteModal({
+      isOpen: true,
+      id,
+      type: "draft",
+      title: title || "Note",
+    });
   };
 
-  const executeDeletePublishedPage = async () => {
+  const openDeletePublishedModal = (customUrl: string, title?: string) => {
+    setPubActionsModal({ isOpen: false, page: null, top: 0, left: 0 });
+    setDeleteModal({
+      isOpen: true,
+      id: customUrl,
+      type: "published",
+      title: title || "Page",
+    });
+  };
+
+  const openDeleteModal = (customUrl: string, title?: string) => {
+    openDeletePublishedModal(customUrl, title);
+  };
+
+  const handleConfirmDelete = async () => {
     if (!deleteModal.id) return;
-    try {
-      const res = await fetch(`/api/pages/${deleteModal.id}`, {
-        method: "DELETE",
-      });
-      if (res.ok) {
-        showToast("Published page deleted successfully", "info");
-        fetchPublishedPages();
-        if (activeDocPublishedUrl === deleteModal.id) {
-          setActiveDocPublishedUrl(null);
-        }
-      } else {
-        showToast("Failed to delete published page", "info");
+    if (deleteModal.type === "draft") {
+      try {
+        await removeDocFromDB(deleteModal.id);
+        if (activeDocId === deleteModal.id) localStorage.removeItem("active_doc_id");
+        setActiveMenuId(null);
+        refreshDocs(true);
+        if (backupEnabled) setTimeout(() => syncBackupToCloud(false), 0);
+        showToast("Note deleted", "info");
+      } catch (err) {
+        console.error(err);
+        showToast("Error deleting note", "info");
+      } finally {
+        setDeleteModal({ isOpen: false, id: "", type: "draft", title: "" });
       }
-    } catch (err) {
-      console.error(err);
-      showToast("Error deleting published page", "info");
-    } finally {
-      setDeleteModal({ isOpen: false, id: "" });
+    } else {
+      try {
+        const res = await fetch(`/api/pages/${deleteModal.id}`, {
+          method: "DELETE",
+        });
+        if (res.ok) {
+          showToast("Published page deleted successfully", "info");
+          fetchPublishedPages();
+          if (activeDocPublishedUrl === deleteModal.id) {
+            setActiveDocPublishedUrl(null);
+          }
+        } else {
+          showToast("Failed to delete published page", "info");
+        }
+      } catch (err) {
+        console.error(err);
+        showToast("Error deleting published page", "info");
+      } finally {
+        setDeleteModal({ isOpen: false, id: "", type: "draft", title: "" });
+      }
     }
+  };
+
+  const getActiveNoteContent = async (): Promise<{ title: string; html: string }> => {
+    const editorEl = document.querySelector('[contenteditable="true"]') as HTMLElement | null;
+    const html = editorEl ? editorEl.innerHTML : "";
+    const currentDoc = activeDocId ? documents.find((d) => d.id === activeDocId) : null;
+    let title = currentDoc?.title || "";
+    if (!title || title === "Untitled" || title === "Untitled Note" || title === "First Draft") {
+      const text = editorEl ? (editorEl.textContent || "") : "";
+      const firstLine = text.trim().split("\n").map((l) => l.trim()).filter(Boolean)[0];
+      if (firstLine) {
+        const words = firstLine.split(/\s+/).filter(Boolean);
+        title = words.length > 4 ? words.slice(0, 4).join(" ") + "..." : words.join(" ");
+      } else {
+        title = "Note";
+      }
+    }
+    return { title, html };
+  };
+
+  const handleExportPdf = async (customHtml?: string, customTitle?: string) => {
+    setShowDropdown(false);
+    setMenuView("main");
+    let title = customTitle;
+    let html = customHtml;
+    if (html === undefined) {
+      const active = await getActiveNoteContent();
+      title = active.title;
+      html = active.html;
+    }
+    if (!html || !html.trim()) {
+      showToast("Note is empty", "info");
+      return;
+    }
+    showToast("Generating PDF...", "info");
+    const success = await exportToPdf(title || "Note", html);
+    if (success) {
+      showToast("PDF downloaded", "success");
+    } else {
+      showToast("Failed to generate PDF", "info");
+    }
+  };
+
+  const handleExportMarkdown = async (customHtml?: string, customTitle?: string) => {
+    setShowDropdown(false);
+    setMenuView("main");
+    let title = customTitle;
+    let html = customHtml;
+    if (html === undefined) {
+      const active = await getActiveNoteContent();
+      title = active.title;
+      html = active.html;
+    }
+    if (!html || !html.trim()) {
+      showToast("Note is empty", "info");
+      return;
+    }
+    exportToMarkdown(title || "Note", html);
+    showToast("Markdown exported (.md)", "success");
+  };
+
+  const handleExportPlainText = async (customHtml?: string, customTitle?: string) => {
+    setShowDropdown(false);
+    setMenuView("main");
+    let title = customTitle;
+    let html = customHtml;
+    if (html === undefined) {
+      const active = await getActiveNoteContent();
+      title = active.title;
+      html = active.html;
+    }
+    if (!html || !html.trim()) {
+      showToast("Note is empty", "info");
+      return;
+    }
+    exportToPlainText(title || "Note", html);
+    showToast("Plain text exported (.txt)", "success");
+  };
+
+  const handleOpenExportModal = async (docId: string, docTitle: string) => {
+    setActiveMenuId(null);
+    let content = "";
+    if (docId === activeDocId) {
+      const editorEl = document.querySelector('[contenteditable="true"]') as HTMLElement | null;
+      content = editorEl ? editorEl.innerHTML : "";
+    } else {
+      const doc = await getDocument(docId);
+      content = doc?.content || "";
+    }
+    const title = docTitle && docTitle !== "Untitled" && docTitle !== "Untitled Note" ? docTitle : "Note";
+    setExportModal({
+      isOpen: true,
+      docId,
+      title,
+      content,
+    });
+  };
+
+  const handleOpenPublishedExportModal = async (page: PublishedPage) => {
+    setPubActionsModal({ isOpen: false, page: null, top: 0, left: 0 });
+    const authorId = getOrCreateWriterId();
+    let content = "";
+    try {
+      const res = await fetch(`/api/pages/author/fetch/${page.customUrl}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ authorId }),
+      });
+      const data = await res.json();
+      if (data.success && data.data) {
+        content = data.data.content || "";
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    const title = page.title && page.title !== "Untitled" && page.title !== "Untitled Note" ? page.title : "Note";
+    setExportModal({
+      isOpen: true,
+      docId: page.customUrl,
+      title,
+      content,
+    });
   };
 
   useEffect(() => {
@@ -772,11 +910,6 @@ export default function Navbar() {
       fetchPublishedPages();
     }
   }, [showSidebar, sidebarTab]);
-
-  useEffect(() => {
-    setSelectedDraftIds([]);
-    setSelectedPublishedUrls([]);
-  }, [sidebarTab]);
 
   const handleOpenPublishModal = async () => {
     if (!activeDocId) return;
@@ -794,8 +927,13 @@ export default function Navbar() {
 
   useEffect(() => {
     syncChannel.current = new BroadcastChannel('editor-sync');
+    syncChannel.current.onmessage = (event) => {
+      if (event.data?.type === 'DOCS_UPDATED') {
+        refreshDocs(showSidebar);
+      }
+    };
     return () => syncChannel.current?.close();
-  }, []);
+  }, [showSidebar]);
 
   const showToast = (message: string, type: "success" | "info" = "success") => {
     setToast({ show: true, message, type });
@@ -916,7 +1054,8 @@ export default function Navbar() {
       if (activeId) {
         localStorage.setItem("active_doc_id", activeId);
         setActiveDocId(activeId);
-        syncChannel.current?.postMessage({ type: 'SWITCH_DOC', id: activeId });
+        window.dispatchEvent(new CustomEvent('editor-switch-doc', { detail: { id: activeId } }));
+        syncChannel.current?.postMessage({ type: 'DOCS_UPDATED' });
       }
       if (showResultToast && restoredCount > 0) {
         showToast(`Restored ${restoredCount} backed up ${restoredCount === 1 ? "draft" : "drafts"}`);
@@ -1099,6 +1238,42 @@ export default function Navbar() {
     };
   }, [backupEnabled, isBackupSyncing]);
 
+  const flushCurrentEditorToDB = async () => {
+    if (typeof window === "undefined") return;
+    const activeId = activeDocId || localStorage.getItem("active_doc_id");
+    if (!activeId) return;
+    const editorEl = document.querySelector('[contenteditable="true"]') as HTMLElement | null;
+    if (editorEl) {
+      const content = editorEl.innerHTML;
+      if (content !== undefined) {
+        try {
+          const currentDoc = await getDocument(activeId);
+          if (currentDoc) {
+            const wasRenamed = currentDoc.wasRenamed || false;
+            let nextTitle = currentDoc.title || "Note";
+            if (!wasRenamed) {
+              const text = editorEl.textContent || "";
+              const firstLine = text.trim().split("\n").map((l) => l.trim()).filter(Boolean)[0];
+              if (firstLine) {
+                const words = firstLine.split(/\s+/).filter(Boolean);
+                nextTitle = words.length > 4 ? words.slice(0, 4).join(" ") + "..." : words.join(" ");
+              } else {
+                nextTitle = "Note";
+              }
+            }
+            await updateDocInDB(activeId, {
+              content,
+              title: nextTitle,
+            });
+            window.dispatchEvent(new CustomEvent('editor-content-updated'));
+          }
+        } catch (err) {
+          console.error("Flush to DB Error in Navbar:", err);
+        }
+      }
+    }
+  };
+
   const refreshDocs = async (keepSidebarOpen = false) => {
     const docs = await fetchAllDocs();
     setDocuments(docs);
@@ -1113,16 +1288,17 @@ export default function Navbar() {
     }
   };
 
-  const handleCreateNewDoc = async (title = "Untitled", navigateToEditor = true) => {
+  const handleCreateNewDoc = async (title = "Note", navigateToEditor = true) => {
     try {
+      await flushCurrentEditorToDB();
       const docs = await fetchAllDocs();
-      const existingEmptyDoc = docs.find((d) => isDocEmpty(d));
-      if (existingEmptyDoc) {
-        handleSwitchDoc(existingEmptyDoc.id, false, navigateToEditor);
+      const currentDoc = activeDocId ? docs.find((d) => d.id === activeDocId) : null;
+      if (currentDoc && isDocEmpty(currentDoc)) {
+        await handleSwitchDoc(currentDoc.id, false, navigateToEditor);
         return;
       }
       const newDoc = await createDocInDB(title);
-      handleSwitchDoc(newDoc.id, false, navigateToEditor);
+      await handleSwitchDoc(newDoc.id, false, navigateToEditor);
       if (backupEnabled) setTimeout(() => syncBackupToCloud(false), 0);
     } catch (err) { console.error(err); }
   };
@@ -1136,40 +1312,6 @@ export default function Navbar() {
       if (backupEnabled) setTimeout(() => syncBackupToCloud(false), 0);
       showToast("Document deleted", "info");
     } catch (err) { console.error(err); }
-  };
-
-  const executeBulkDelete = async () => {
-    if (!bulkDeleteModal.ids.length) return;
-
-    try {
-      if (bulkDeleteModal.type === "local") {
-        await Promise.all(bulkDeleteModal.ids.map((id) => removeDocFromDB(id)));
-        if (bulkDeleteModal.ids.includes(activeDocId || "")) {
-          localStorage.removeItem("active_doc_id");
-        }
-        await refreshDocs(true);
-        if (backupEnabled) setTimeout(() => syncBackupToCloud(false), 0);
-        showToast(`${bulkDeleteModal.ids.length} draft${bulkDeleteModal.ids.length > 1 ? "s" : ""} deleted`, "info");
-      } else {
-        await Promise.all(
-          bulkDeleteModal.ids.map((customUrl) =>
-            fetch(`/api/pages/${customUrl}`, { method: "DELETE" })
-          )
-        );
-        await fetchPublishedPages();
-        if (bulkDeleteModal.ids.includes(activeDocPublishedUrl || "")) {
-          setActiveDocPublishedUrl(null);
-        }
-        showToast(`${bulkDeleteModal.ids.length} published page${bulkDeleteModal.ids.length > 1 ? "s" : ""} deleted`, "info");
-      }
-
-      resetSidebarSelection();
-    } catch (err) {
-      console.error(err);
-      showToast("Failed to delete selected items", "info");
-    } finally {
-      setBulkDeleteModal({ isOpen: false, type: "local", ids: [] });
-    }
   };
 
   const handleTogglePin = async (id: string, currentPinned: boolean) => {
@@ -1218,14 +1360,14 @@ export default function Navbar() {
     }
   };
 
-  const handleSwitchDoc = (id: string, keepSidebarOpen = false, navigateToEditor = true) => {
-    if (sidebarSelectionMode) {
-      toggleDraftSelection(id);
-      return;
+  const handleSwitchDoc = async (id: string, keepSidebarOpen = false, navigateToEditor = true) => {
+    if (activeDocId && activeDocId !== id) {
+      await flushCurrentEditorToDB();
     }
     setActiveDocId(id);
     localStorage.setItem("active_doc_id", id);
-    syncChannel.current?.postMessage({ type: 'SWITCH_DOC', id });
+    window.dispatchEvent(new CustomEvent('editor-switch-doc', { detail: { id } }));
+    syncChannel.current?.postMessage({ type: 'DOCS_UPDATED' });
     if (!keepSidebarOpen) setShowSidebar(false);
     if (navigateToEditor && pathname !== "/") {
       router.push("/");
@@ -1311,7 +1453,6 @@ export default function Navbar() {
       }
       if (sidebarRef.current && !sidebarRef.current.contains(event.target as Node) && showSidebar) {
         if (!(event.target as HTMLElement).closest('.doc-menu-container')) {
-          resetSidebarSelection();
           setShowSidebar(false);
         }
       }
@@ -1336,7 +1477,6 @@ export default function Navbar() {
       if (key === "escape") {
         setShowDropdown(false);
         setShowSidebar(false);
-        resetSidebarSelection();
         setMenuView("main");
         setActiveMenuId(null);
       }
@@ -1363,12 +1503,6 @@ export default function Navbar() {
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [showSidebar, theme, renameModal]);
-
-  useEffect(() => {
-    if (!showSidebar) {
-      resetSidebarSelection();
-    }
-  }, [showSidebar]);
 
   return (
     <>
@@ -1724,7 +1858,7 @@ export default function Navbar() {
                       <div className="flex items-start gap-3">
                         <Globe size={15} className="mt-0.5 shrink-0 text-indigo-500 opacity-80" />
                         <div className="min-w-0">
-                          <p className="truncate text-[13px] font-semibold">{page.title || "Untitled"}</p>
+                          <p className="truncate text-[13px] font-semibold">{page.title && page.title !== "Untitled" && page.title !== "Untitled Note" ? page.title : "Note"}</p>
                           <p className="mt-1 truncate text-[10px] opacity-45">/{page.customUrl}</p>
                         </div>
                       </div>
@@ -2240,56 +2374,171 @@ export default function Navbar() {
         </div>
       )}
 
-      {/* Delete Modal */}
+      {/* Delete Confirmation Modal */}
       {deleteModal.isOpen && (
         <div className="fixed inset-0 flex items-center justify-center z-[200] animate-in fade-in duration-300">
-          <div className="absolute inset-0 bg-black/40 dark:bg-black/60 backdrop-blur-xl" onClick={() => setDeleteModal({ isOpen: false, id: "" })} />
-          <div className="relative w-full max-w-[320px] rounded-2xl shadow-2xl p-6 animate-in zoom-in-95 duration-200" style={{ background: "var(--editor-bg)", border: "1px solid var(--border-color)" }}>
-            <h3 className="text-[14px] font-bold text-red-500 mb-4 uppercase tracking-widest">Delete Page</h3>
-            <p className="text-[13px] mb-6 opacity-70" style={{ color: "var(--editor-text)" }}>
-              Are you sure you want to permanently delete this published page from the web?
-            </p>
-            <div className="flex gap-3">
-              <button onClick={() => setDeleteModal({ isOpen: false, id: "" })} className="flex-1 py-3 text-[13px] font-medium rounded-xl cursor-pointer transition-colors hover:opacity-80" style={{ border: "1px solid var(--border-color)", color: "var(--editor-text)" }}>Cancel</button>
-              <button onClick={executeDeletePublishedPage} className="flex-1 py-3 text-[13px] font-bold rounded-xl active:scale-[0.98] transition-all cursor-pointer text-white bg-red-500 hover:bg-red-600">Delete</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {bulkDeleteModal.isOpen && (
-        <div className="fixed inset-0 flex items-center justify-center z-[205] animate-in fade-in duration-300">
           <div
             className="absolute inset-0 bg-black/40 dark:bg-black/60 backdrop-blur-xl"
-            onClick={() => setBulkDeleteModal({ isOpen: false, type: "local", ids: [] })}
+            onClick={() => setDeleteModal({ isOpen: false, id: "", type: "draft", title: "" })}
           />
           <div
             className="relative w-full max-w-[340px] rounded-2xl shadow-2xl p-6 animate-in zoom-in-95 duration-200"
             style={{ background: "var(--editor-bg)", border: "1px solid var(--border-color)" }}
           >
-            <h3 className="text-[14px] font-bold text-red-500 mb-4 uppercase tracking-widest">
-              Bulk Delete
-            </h3>
-            <p className="text-[13px] mb-6 opacity-70" style={{ color: "var(--editor-text)" }}>
-              {bulkDeleteModal.type === "local"
-                ? `Delete ${bulkDeleteModal.ids.length} selected draft${bulkDeleteModal.ids.length > 1 ? "s" : ""} at once?`
-                : `Delete ${bulkDeleteModal.ids.length} selected published page${bulkDeleteModal.ids.length > 1 ? "s" : ""} at once?`}
+            <div className="flex items-center gap-3 mb-4">
+              <div
+                className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-red-500"
+                style={{ background: "color-mix(in srgb, #ef4444 12%, transparent)" }}
+              >
+                <Trash2 size={20} />
+              </div>
+              <div>
+                <h3 className="text-[15px] font-bold" style={{ color: "var(--editor-text)" }}>
+                  {deleteModal.type === "draft" ? "Delete Note?" : "Delete Published Page?"}
+                </h3>
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-red-500">
+                  Permanent Action
+                </span>
+              </div>
+            </div>
+
+            <p className="text-[13px] leading-relaxed mb-6 opacity-75" style={{ color: "var(--editor-text)" }}>
+              {deleteModal.type === "draft" ? (
+                <>
+                  Are you sure you want to delete{" "}
+                  <span className="font-semibold opacity-100 underline decoration-red-400/50 underline-offset-2">
+                    "{deleteModal.title && deleteModal.title.length > 25 ? deleteModal.title.slice(0, 25) + "..." : (deleteModal.title || "Note")}"
+                  </span>
+                  ? This note and all of its content will be permanently removed.
+                </>
+              ) : (
+                <>
+                  Are you sure you want to delete this published page from the web? The public link will no longer be accessible to anyone.
+                </>
+              )}
             </p>
+
             <div className="flex gap-3">
               <button
-                onClick={() => setBulkDeleteModal({ isOpen: false, type: "local", ids: [] })}
-                className="flex-1 py-3 text-[13px] font-medium rounded-xl cursor-pointer transition-colors hover:opacity-80"
+                onClick={() => setDeleteModal({ isOpen: false, id: "", type: "draft", title: "" })}
+                className="flex-1 py-2.5 text-[13px] font-medium rounded-xl cursor-pointer transition-colors hover:opacity-80"
                 style={{ border: "1px solid var(--border-color)", color: "var(--editor-text)" }}
               >
                 Cancel
               </button>
               <button
-                onClick={executeBulkDelete}
-                className="flex-1 py-3 text-[13px] font-bold rounded-xl active:scale-[0.98] transition-all cursor-pointer text-white bg-red-500 hover:bg-red-600"
+                onClick={handleConfirmDelete}
+                className="flex-1 py-2.5 text-[13px] font-bold rounded-xl active:scale-[0.98] transition-all cursor-pointer text-white bg-red-500 hover:bg-red-600 shadow-sm shadow-red-500/20"
               >
                 Delete
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Export Note Modal */}
+      {exportModal.isOpen && (
+        <div className="fixed inset-0 flex items-center justify-center z-[200] animate-in fade-in duration-300">
+          <div
+            className="absolute inset-0 bg-black/40 dark:bg-black/60 backdrop-blur-xl"
+            onClick={() => setExportModal({ isOpen: false, docId: "", title: "", content: "" })}
+          />
+          <div
+            className="relative w-full max-w-[360px] rounded-2xl shadow-2xl p-6 animate-in zoom-in-95 duration-200"
+            style={{ background: "var(--editor-bg)", border: "1px solid var(--border-color)" }}
+          >
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="text-[16px] font-bold" style={{ color: "var(--editor-text)" }}>Export Note</h3>
+                <p className="text-[12px] opacity-50 truncate max-w-[240px]" style={{ color: "var(--editor-text)" }}>
+                  {exportModal.title}
+                </p>
+              </div>
+              <button
+                onClick={() => setExportModal({ isOpen: false, docId: "", title: "", content: "" })}
+                className="p-1 rounded-lg opacity-40 hover:opacity-100 transition-opacity cursor-pointer"
+                style={{ color: "var(--editor-text)" }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2.5 my-5">
+              <button
+                onClick={async () => {
+                  const title = exportModal.title;
+                  const content = exportModal.content;
+                  setExportModal({ isOpen: false, docId: "", title: "", content: "" });
+                  await handleExportPdf(content, title);
+                }}
+                className="flex items-center justify-between p-3.5 rounded-xl border transition-all cursor-pointer group hover:scale-[1.01]"
+                style={{ borderColor: "var(--border-color)", background: "color-mix(in srgb, var(--editor-text) 3%, transparent)" }}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-red-500/10 text-red-500">
+                    <FileText size={17} />
+                  </div>
+                  <div className="text-left">
+                    <div className="text-[13px] font-semibold" style={{ color: "var(--editor-text)" }}>PDF Document</div>
+                    <div className="text-[11px] opacity-45" style={{ color: "var(--editor-text)" }}>Formatted .pdf file</div>
+                  </div>
+                </div>
+                <Download size={15} className="opacity-40 group-hover:opacity-100 transition-opacity" style={{ color: "var(--editor-text)" }} />
+              </button>
+
+              <button
+                onClick={() => {
+                  const title = exportModal.title;
+                  const content = exportModal.content;
+                  setExportModal({ isOpen: false, docId: "", title: "", content: "" });
+                  handleExportMarkdown(content, title);
+                }}
+                className="flex items-center justify-between p-3.5 rounded-xl border transition-all cursor-pointer group hover:scale-[1.01]"
+                style={{ borderColor: "var(--border-color)", background: "color-mix(in srgb, var(--editor-text) 3%, transparent)" }}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-blue-500/10 text-blue-500">
+                    <FileCode size={17} />
+                  </div>
+                  <div className="text-left">
+                    <div className="text-[13px] font-semibold" style={{ color: "var(--editor-text)" }}>Markdown (.md)</div>
+                    <div className="text-[11px] opacity-45" style={{ color: "var(--editor-text)" }}>GFM syntax with code blocks</div>
+                  </div>
+                </div>
+                <Download size={15} className="opacity-40 group-hover:opacity-100 transition-opacity" style={{ color: "var(--editor-text)" }} />
+              </button>
+
+              <button
+                onClick={() => {
+                  const title = exportModal.title;
+                  const content = exportModal.content;
+                  setExportModal({ isOpen: false, docId: "", title: "", content: "" });
+                  handleExportPlainText(content, title);
+                }}
+                className="flex items-center justify-between p-3.5 rounded-xl border transition-all cursor-pointer group hover:scale-[1.01]"
+                style={{ borderColor: "var(--border-color)", background: "color-mix(in srgb, var(--editor-text) 3%, transparent)" }}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-emerald-500/10 text-emerald-500">
+                    <AlignLeft size={17} />
+                  </div>
+                  <div className="text-left">
+                    <div className="text-[13px] font-semibold" style={{ color: "var(--editor-text)" }}>Plain Text (.txt)</div>
+                    <div className="text-[11px] opacity-45" style={{ color: "var(--editor-text)" }}>Simple raw text</div>
+                  </div>
+                </div>
+                <Download size={15} className="opacity-40 group-hover:opacity-100 transition-opacity" style={{ color: "var(--editor-text)" }} />
+              </button>
+            </div>
+
+            <button
+              onClick={() => setExportModal({ isOpen: false, docId: "", title: "", content: "" })}
+              className="w-full py-2.5 text-[13px] font-medium rounded-xl cursor-pointer transition-colors hover:opacity-80"
+              style={{ border: "1px solid var(--border-color)", color: "var(--editor-text)" }}
+            >
+              Close
+            </button>
           </div>
         </div>
       )}
@@ -2308,7 +2557,7 @@ export default function Navbar() {
               <button onClick={(e) => { handleTogglePinPublished(e, page.customUrl, !!page.pinned); setPubActionsModal({ isOpen: false, page: null, top: 0, left: 0 }); }} className="w-full text-left px-4 py-2 text-[13px] flex items-center gap-3 transition-colors cursor-pointer hover:opacity-80" style={{ color: "var(--editor-text)" }}>
                 {page.pinned ? <><PinOff size={14} className="opacity-60" /> Unpin</> : <><Pin size={14} className="opacity-60" /> Pin to top</>}
               </button>
-              <button onClick={() => { setRenameModal({ isOpen: true, id: page.customUrl, currentTitle: page.title || "Untitled", isPublished: true }); setNewTitleValue(page.title || "Untitled"); setPubActionsModal({ isOpen: false, page: null, top: 0, left: 0 }); }} className="w-full text-left px-4 py-2 text-[13px] flex items-center gap-3 transition-colors cursor-pointer hover:opacity-80" style={{ color: "var(--editor-text)" }}>
+              <button onClick={() => { setRenameModal({ isOpen: true, id: page.customUrl, currentTitle: page.title && page.title !== "Untitled" && page.title !== "Untitled Note" ? page.title : "Note", isPublished: true }); setNewTitleValue(page.title && page.title !== "Untitled" && page.title !== "Untitled Note" ? page.title : "Note"); setPubActionsModal({ isOpen: false, page: null, top: 0, left: 0 }); }} className="w-full text-left px-4 py-2 text-[13px] flex items-center gap-3 transition-colors cursor-pointer hover:opacity-80" style={{ color: "var(--editor-text)" }}>
                 <Edit3 size={14} className="opacity-60" /> Rename
               </button>
               <button onClick={(e) => { handleImportPublishedPage(e, page); setPubActionsModal({ isOpen: false, page: null, top: 0, left: 0 }); }} className="w-full text-left px-4 py-2 text-[13px] flex items-center gap-3 transition-colors cursor-pointer hover:opacity-80 text-indigo-500">
@@ -2317,8 +2566,38 @@ export default function Navbar() {
               <a href={`/${page.customUrl}`} target="_blank" rel="noopener noreferrer" onClick={() => setPubActionsModal({ isOpen: false, page: null, top: 0, left: 0 })} className="w-full text-left px-4 py-2 text-[13px] flex items-center gap-3 transition-colors cursor-pointer hover:opacity-80" style={{ color: "var(--editor-text)" }}>
                 <ExternalLink size={14} className="opacity-60" /> View Live Page
               </a>
+              <button
+                onClick={() => {
+                  const origin = typeof window !== "undefined" ? window.location.origin : "";
+                  setQrDisplayModal({
+                    isOpen: true,
+                    url: `${origin}/${page.customUrl}`,
+                    title: page.title || "Shared Note",
+                  });
+                  setPubActionsModal({ isOpen: false, page: null, top: 0, left: 0 });
+                }}
+                className="w-full text-left px-4 py-2 text-[13px] flex items-center gap-3 transition-colors cursor-pointer hover:opacity-80"
+                style={{ color: "var(--editor-text)" }}
+              >
+                <QrCode size={14} className="opacity-60" /> View QR Code
+              </button>
+              <button
+                onClick={() => handleOpenPublishedExportModal(page)}
+                className="w-full text-left px-4 py-2 text-[13px] flex items-center gap-3 transition-colors cursor-pointer hover:opacity-80"
+                style={{ color: "var(--editor-text)" }}
+              >
+                <Download size={14} className="opacity-60" /> Export Note
+              </button>
               <div className="h-[1px] my-1" style={{ background: "var(--border-color)" }} />
-              <button onClick={() => { openDeleteModal(page.customUrl); setPubActionsModal({ isOpen: false, page: null, top: 0, left: 0 }); }} className="w-full text-left px-4 py-2 text-[13px] flex items-center gap-3 transition-colors cursor-pointer text-red-500 hover:opacity-80">
+              <button
+                onClick={() => {
+                  openDeletePublishedModal(
+                    page.customUrl,
+                    page.title && page.title !== "Untitled" && page.title !== "Untitled Note" ? page.title : "Note"
+                  );
+                }}
+                className="w-full text-left px-4 py-2 text-[13px] flex items-center gap-3 transition-colors cursor-pointer text-red-500 hover:opacity-80"
+              >
                 <Trash2 size={14} className="opacity-60" /> Delete
               </button>
             </div>
@@ -2330,7 +2609,7 @@ export default function Navbar() {
         <div className="flex flex-col h-full p-6">
           <div className="flex items-center justify-between mb-10">
             <span className="text-[14px] font-bold tracking-widest uppercase opacity-40" style={{ color: "var(--editor-text)" }}>Blank Notes</span>
-            <button onClick={() => { resetSidebarSelection(); setShowSidebar(false); }} className="transition-colors cursor-pointer opacity-50 hover:opacity-100" style={{ color: "var(--editor-text)" }}>
+            <button onClick={() => setShowSidebar(false)} className="transition-colors cursor-pointer opacity-50 hover:opacity-100" style={{ color: "var(--editor-text)" }}>
               <X size={20} strokeWidth={1.5} />
             </button>
           </div>
@@ -2338,7 +2617,7 @@ export default function Navbar() {
           {/* Tab Selector */}
           <div className="flex p-1 rounded-xl mb-6" style={{ background: "color-mix(in srgb, var(--editor-text) 5%, transparent)", border: "1px solid var(--border-color)" }}>
             <button
-              onClick={() => { setSidebarTab("local"); setSidebarSelectionMode(false); }}
+              onClick={() => setSidebarTab("local")}
               className="flex-1 py-2 text-[12px] font-bold rounded-lg transition-all cursor-pointer text-center"
               style={{
                 background: sidebarTab === "local" ? "var(--editor-text)" : "transparent",
@@ -2348,7 +2627,7 @@ export default function Navbar() {
               Local Drafts
             </button>
             <button
-              onClick={() => { setSidebarTab("published"); setSidebarSelectionMode(false); }}
+              onClick={() => setSidebarTab("published")}
               className="flex-1 py-2 text-[12px] font-bold rounded-lg transition-all cursor-pointer text-center"
               style={{
                 background: sidebarTab === "published" ? "var(--editor-text)" : "transparent",
@@ -2379,39 +2658,6 @@ export default function Navbar() {
                 </button>
               </div>
 
-              <div className="mb-4 flex items-center gap-2">
-                <button
-                  onClick={() => {
-                    if (sidebarSelectionMode) resetSidebarSelection();
-                    else setSidebarSelectionMode(true);
-                  }}
-                  className="flex items-center gap-2 rounded-xl border px-3 py-2 text-[12px] font-semibold transition-all cursor-pointer"
-                  style={{
-                    background: sidebarSelectionMode ? "color-mix(in srgb, var(--editor-text) 8%, transparent)" : "transparent",
-                    borderColor: "var(--border-color)",
-                    color: "var(--editor-text)",
-                  }}
-                >
-                  {sidebarSelectionMode ? <CheckSquare size={14} /> : <Square size={14} />}
-                  {sidebarSelectionMode ? "Selection on" : "Select"}
-                </button>
-                {sidebarSelectionMode && (
-                  <button
-                    onClick={openBulkDeleteModal}
-                    disabled={selectedDraftIds.length === 0}
-                    className="flex items-center gap-2 rounded-xl border px-3 py-2 text-[12px] font-semibold transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
-                    style={{
-                      background: "color-mix(in srgb, #ef4444 8%, transparent)",
-                      borderColor: "color-mix(in srgb, #ef4444 24%, transparent)",
-                      color: "#ef4444",
-                    }}
-                  >
-                    <Trash2 size={14} />
-                    Delete {selectedDraftIds.length > 0 ? `(${selectedDraftIds.length})` : ""}
-                  </button>
-                )}
-              </div>
-
               <div
                 className="flex flex-col gap-1 overflow-y-auto no-scrollbar flex-1 pr-2"
                 style={{ overscrollBehavior: 'contain' }}
@@ -2433,24 +2679,19 @@ export default function Navbar() {
                       onClick={() => handleSwitchDoc(doc.id)}
                       className="flex items-start gap-3 px-4 py-3 rounded-xl text-[14px] transition-all text-left flex-1 min-w-0 pr-12 cursor-pointer"
                       style={{
-                        background: selectedDraftIds.includes(doc.id)
-                          ? "color-mix(in srgb, var(--editor-text) 8%, transparent)"
-                          : activeDocId === doc.id
-                            ? "color-mix(in srgb, var(--editor-text) 6%, transparent)"
-                            : "transparent",
+                        background: activeDocId === doc.id
+                          ? "color-mix(in srgb, var(--editor-text) 6%, transparent)"
+                          : "transparent",
                         color: activeDocId === doc.id ? "var(--editor-text)" : "color-mix(in srgb, var(--editor-text) 50%, transparent)",
                         fontWeight: activeDocId === doc.id ? 500 : 400,
                       }}
                     >
-                      {sidebarSelectionMode && (
-                        <span className="mt-0.5 shrink-0" style={{ color: "var(--editor-text)" }}>
-                          {selectedDraftIds.includes(doc.id) ? <CheckSquare size={15} /> : <Square size={15} />}
-                        </span>
-                      )}
                       <FileText size={16} className="shrink-0 mt-0.5" style={{ opacity: activeDocId === doc.id ? 1 : 0.35 }} />
                       <div className="flex flex-col min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="truncate flex-1 overflow-hidden whitespace-nowrap">{doc.title}</span>
+                          <span className={`truncate flex-1 overflow-hidden whitespace-nowrap ${!doc.title || doc.title === "Note" || doc.title === "Untitled" || doc.title === "Untitled Note" ? "opacity-60 italic" : ""}`}>
+                            {doc.title && doc.title !== "Untitled" && doc.title !== "Untitled Note" ? doc.title : "Note"}
+                          </span>
                           {doc.pinned && <Pin size={10} className="opacity-40 fill-current" style={{ color: "var(--accent-color)" }} />}
                         </div>
                         <span className="text-[10px] opacity-40 mt-0.5 flex items-center gap-1">
@@ -2462,7 +2703,7 @@ export default function Navbar() {
                       )}
                     </button>
 
-                    {!sidebarSelectionMode && <div className="absolute right-2 flex items-center gap-1">
+                    <div className="absolute right-2 flex items-center gap-1">
                       <button
                         onClick={(e) => { e.stopPropagation(); setActiveMenuId(activeMenuId === doc.id ? null : doc.id); }}
                         className={`p-2 transition-all rounded-lg cursor-pointer opacity-40 hover:opacity-100 ${activeMenuId === doc.id ? 'opacity-100' : ''}`}
@@ -2479,13 +2720,28 @@ export default function Navbar() {
                           <button onClick={() => handleOpenRenameModal(doc.id, doc.title)} className="w-full text-left px-4 py-2 text-[13px] flex items-center gap-3 transition-colors cursor-pointer hover:opacity-80" style={{ color: "var(--editor-text)" }}>
                             <Edit3 size={14} className="opacity-60" /> Rename
                           </button>
+                          <button
+                            onClick={() => handleOpenExportModal(doc.id, doc.title)}
+                            className="w-full text-left px-4 py-2 text-[13px] flex items-center gap-3 transition-colors cursor-pointer hover:opacity-80"
+                            style={{ color: "var(--editor-text)" }}
+                          >
+                            <Download size={14} className="opacity-60" /> Export Note
+                          </button>
                           <div className="h-[1px] my-1" style={{ background: "var(--border-color)" }} />
-                          <button onClick={() => handleDeleteDoc(doc.id)} className="w-full text-left px-4 py-2 text-[13px] flex items-center gap-3 transition-colors cursor-pointer text-red-500 hover:opacity-80">
+                          <button
+                            onClick={() => {
+                              openDeleteDraftModal(
+                                doc.id,
+                                doc.title && doc.title !== "Untitled" && doc.title !== "Untitled Note" ? doc.title : "Note"
+                              );
+                            }}
+                            className="w-full text-left px-4 py-2 text-[13px] flex items-center gap-3 transition-colors cursor-pointer text-red-500 hover:opacity-80"
+                          >
                             <Trash2 size={14} className="opacity-60" /> Delete
                           </button>
                         </div>
                       )}
-                    </div>}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -2511,39 +2767,6 @@ export default function Navbar() {
                 </button>
               </div>
 
-              <div className="mb-4 flex items-center gap-2 px-4">
-                <button
-                  onClick={() => {
-                    if (sidebarSelectionMode) resetSidebarSelection();
-                    else setSidebarSelectionMode(true);
-                  }}
-                  className="flex items-center gap-2 rounded-xl border px-3 py-2 text-[12px] font-semibold transition-all cursor-pointer"
-                  style={{
-                    background: sidebarSelectionMode ? "color-mix(in srgb, var(--editor-text) 8%, transparent)" : "transparent",
-                    borderColor: "var(--border-color)",
-                    color: "var(--editor-text)",
-                  }}
-                >
-                  {sidebarSelectionMode ? <CheckSquare size={14} /> : <Square size={14} />}
-                  {sidebarSelectionMode ? "Selection on" : "Select"}
-                </button>
-                {sidebarSelectionMode && (
-                  <button
-                    onClick={openBulkDeleteModal}
-                    disabled={selectedPublishedUrls.length === 0}
-                    className="flex items-center gap-2 rounded-xl border px-3 py-2 text-[12px] font-semibold transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
-                    style={{
-                      background: "color-mix(in srgb, #ef4444 8%, transparent)",
-                      borderColor: "color-mix(in srgb, #ef4444 24%, transparent)",
-                      color: "#ef4444",
-                    }}
-                  >
-                    <Trash2 size={14} />
-                    Delete {selectedPublishedUrls.length > 0 ? `(${selectedPublishedUrls.length})` : ""}
-                  </button>
-                )}
-              </div>
-
               {isPublishedLoading ? (
                 <div className="flex flex-col items-center justify-center py-12 gap-3 opacity-40">
                   <span className="w-5 h-5 border-2 border-[var(--editor-text)] border-t-transparent rounded-full animate-spin" />
@@ -2567,30 +2790,19 @@ export default function Navbar() {
                     <button
                       onClick={(e) => {
                         e.preventDefault();
-                        if (sidebarSelectionMode) {
-                          togglePublishedSelection(page.customUrl);
-                          return;
-                        }
                         handleImportPublishedPage(e, page);
                       }}
                       className="flex items-start gap-3 px-4 py-3 rounded-xl text-[14px] transition-all text-left flex-1 min-w-0 pr-20 cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.03]"
                       style={{
-                        background: selectedPublishedUrls.includes(page.customUrl)
-                          ? "color-mix(in srgb, var(--editor-text) 8%, transparent)"
-                          : "transparent",
+                        background: "transparent",
                         color: "color-mix(in srgb, var(--editor-text) 80%, transparent)",
                       }}
                     >
-                      {sidebarSelectionMode && (
-                        <span className="mt-0.5 shrink-0" style={{ color: "var(--editor-text)" }}>
-                          {selectedPublishedUrls.includes(page.customUrl) ? <CheckSquare size={15} /> : <Square size={15} />}
-                        </span>
-                      )}
                       <Globe size={16} className="shrink-0 mt-0.5 text-indigo-500 opacity-80" />
                       <div className="flex flex-col min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="truncate flex-1 overflow-hidden whitespace-nowrap font-semibold">
-                            {page.title || "Untitled"}
+                          <span className={`truncate flex-1 overflow-hidden whitespace-nowrap font-semibold ${!page.title || page.title === "Untitled" || page.title === "Untitled Note" || page.title === "Note" ? "opacity-60 italic" : ""}`}>
+                            {page.title && page.title !== "Untitled" && page.title !== "Untitled Note" ? page.title : "Note"}
                           </span>
                           {page.pinned && (
                             <Pin size={10} className="text-[var(--accent-color)] rotate-45 shrink-0 animate-in zoom-in duration-200" />
@@ -2612,7 +2824,7 @@ export default function Navbar() {
                       </div>
                     </button>
 
-                    {!sidebarSelectionMode && <div className="absolute right-2 flex items-center gap-1">
+                    <div className="absolute right-2 flex items-center gap-1">
                       {/* View live page icon - appears on hover */}
                       <a
                         href={`/${page.customUrl}`}
@@ -2638,7 +2850,7 @@ export default function Navbar() {
                       >
                         <MoreVertical size={14} />
                       </button>
-                    </div>}
+                    </div>
                   </div>
                 ))
               )}
@@ -2719,11 +2931,9 @@ export default function Navbar() {
               </button>
               {showDropdown && (
                 <div
-                  className="absolute right-0 mt-2 w-56 rounded-2xl border shadow-2xl py-2 z-[60] overflow-hidden animate-in fade-in zoom-in duration-200"
+                  className="absolute right-0 top-full mt-4 w-56 rounded-2xl border shadow-2xl py-2 z-[60] overflow-hidden animate-in fade-in zoom-in-95 duration-200"
                   style={{
-                    background: "color-mix(in srgb, var(--editor-bg) 88%, rgba(255,255,255,0.82) 10%)",
-                    backdropFilter: "blur(28px) saturate(180%)",
-                    WebkitBackdropFilter: "blur(28px) saturate(180%)",
+                    background: "var(--editor-bg)",
                     borderColor: "color-mix(in srgb, var(--border-color) 92%, transparent)",
                   }}
                 >
@@ -2754,11 +2964,68 @@ export default function Navbar() {
                         <ChevronRight size={14} className="ml-auto opacity-30 group-hover:opacity-60 transition-opacity" />
                       </button>
 
+                      <button onClick={() => setMenuView("export")} className="w-full text-left px-4 py-2.5 text-[13px] text-[var(--editor-text)] hover:bg-black/[0.03] dark:hover:bg-white/[0.03] flex items-center group cursor-pointer transition-colors">
+                        <div className="flex items-center gap-3"><Download size={15} /> Export Note</div>
+                        <ChevronRight size={14} className="ml-auto opacity-30 group-hover:opacity-60 transition-opacity" />
+                      </button>
+
                       <div className="h-[1px] bg-[var(--border-color)] my-1.5" />
 
                       <button onClick={() => setMenuView("more")} className="w-full text-left px-4 py-2.5 text-[13px] text-[var(--editor-text)] hover:bg-black/[0.03] dark:hover:bg-white/[0.03] flex items-center group cursor-pointer transition-colors">
                         <div className="flex items-center gap-3"><Info size={15} /> More</div>
                         <ChevronRight size={14} className="ml-auto opacity-30 group-hover:opacity-60 transition-opacity" />
+                      </button>
+                    </>
+                  ) : menuView === "export" ? (
+                    <>
+                      <button onClick={() => setMenuView("main")} className="w-full text-left px-4 py-2.5 text-[13px] font-bold opacity-30 hover:bg-black/[0.03] dark:hover:bg-white/[0.03] flex items-center gap-3 transition-all cursor-pointer text-[var(--editor-text)]">
+                        <ChevronLeft size={14} /> Export
+                      </button>
+                      <div className="h-[1px] bg-[var(--border-color)] my-1.5" />
+                      <button
+                        onClick={() => handleExportPdf()}
+                        className="w-full text-left px-4 py-2.5 text-[13px] text-[var(--editor-text)] hover:bg-black/[0.03] dark:hover:bg-white/[0.03] flex items-center justify-between cursor-pointer transition-colors group"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className="w-6 h-6 rounded-md flex items-center justify-center shrink-0 bg-red-500/10 text-red-500">
+                            <FileText size={14} />
+                          </div>
+                          <div>
+                            <span className="font-medium text-[13px]">PDF Document</span>
+                            <span className="text-[10px] block opacity-40">.pdf file</span>
+                          </div>
+                        </div>
+                        <Download size={13} className="opacity-30 group-hover:opacity-80 transition-opacity" />
+                      </button>
+                      <button
+                        onClick={() => handleExportMarkdown()}
+                        className="w-full text-left px-4 py-2.5 text-[13px] text-[var(--editor-text)] hover:bg-black/[0.03] dark:hover:bg-white/[0.03] flex items-center justify-between cursor-pointer transition-colors group"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className="w-6 h-6 rounded-md flex items-center justify-center shrink-0 bg-blue-500/10 text-blue-500">
+                            <FileCode size={14} />
+                          </div>
+                          <div>
+                            <span className="font-medium text-[13px]">Markdown</span>
+                            <span className="text-[10px] block opacity-40">.md file</span>
+                          </div>
+                        </div>
+                        <Download size={13} className="opacity-30 group-hover:opacity-80 transition-opacity" />
+                      </button>
+                      <button
+                        onClick={() => handleExportPlainText()}
+                        className="w-full text-left px-4 py-2.5 text-[13px] text-[var(--editor-text)] hover:bg-black/[0.03] dark:hover:bg-white/[0.03] flex items-center justify-between cursor-pointer transition-colors group"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className="w-6 h-6 rounded-md flex items-center justify-center shrink-0 bg-emerald-500/10 text-emerald-500">
+                            <AlignLeft size={14} />
+                          </div>
+                          <div>
+                            <span className="font-medium text-[13px]">Plain Text</span>
+                            <span className="text-[10px] block opacity-40">.txt file</span>
+                          </div>
+                        </div>
+                        <Download size={13} className="opacity-30 group-hover:opacity-80 transition-opacity" />
                       </button>
                     </>
                   ) : menuView === "templates" ? (
@@ -2946,6 +3213,14 @@ export default function Navbar() {
         onClose={() => setIsPublishOpen(false)}
         editorContent={publishContent}
         onPublishSuccess={handlePublishSuccess}
+      />
+
+      {/* QR Code Display Modal for published pages */}
+      <QrCodeDisplayModal
+        isOpen={qrDisplayModal.isOpen}
+        onClose={() => setQrDisplayModal({ isOpen: false, url: "", title: "" })}
+        url={qrDisplayModal.url}
+        title={qrDisplayModal.title && qrDisplayModal.title !== "Untitled" ? qrDisplayModal.title : "Shared Note"}
       />
     </>
   );
