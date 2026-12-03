@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
+import { getAiProviderConfig } from "@/lib/ai-provider";
 import {
   TYPING_LANGUAGES,
   TYPING_WORD_OPTIONS,
@@ -11,7 +12,6 @@ import {
   normalizeWordTarget,
 } from "@/lib/typing-test";
 
-const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const serverUrl = process.env.NEXT_PUBLIC_API_URL;
 
 const encodePayload = (payload: unknown) => Buffer.from(JSON.stringify(payload), "utf8").toString("base64");
@@ -170,22 +170,17 @@ const generateAiTypingText = async ({
   duration: number;
   wordTarget?: number;
 }) => {
-  const apiKey = process.env.OPENROUTER_API_KEY;
-  const model = process.env.MODEL_M1 || "openai/gpt-4o-mini";
+  const { apiKey, url, headers, isGroq, providerName } = getAiProviderConfig("Blank Notes Typing Test");
+  const model = process.env.MODEL_M1 || (isGroq ? "openai/gpt-oss-120b" : "openai/gpt-4o-mini");
 
   if (!apiKey) {
-    throw new Error("OPENROUTER_API_KEY is not configured");
+    throw new Error("AI API key is not configured");
   }
 
   const targetWords = wordTarget ?? getTypingWordTarget(duration);
-  const response = await fetch(OPENROUTER_URL, {
+  const response = await fetch(url, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-      "HTTP-Referer": "https://blank-page-v1.vercel.app/",
-      "X-Title": "Blank Notes Typing Test",
-    },
+    headers,
     body: JSON.stringify({
       model,
       temperature: 0.9,
@@ -215,7 +210,7 @@ Return ONLY JSON in this exact shape:
 
   const data = await response.json();
   if (!response.ok) {
-    throw new Error(data.error?.message || "OpenRouter API Error");
+    throw new Error(data.error?.message || `${providerName} API Error`);
   }
 
   const content = data.choices?.[0]?.message?.content;
