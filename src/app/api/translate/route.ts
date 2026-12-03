@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getAiProviderConfig } from "@/lib/ai-provider";
 
 export async function POST(req: Request) {
   try {
@@ -23,21 +24,14 @@ export async function POST(req: Request) {
     };
     const model = modelMap[mId as string] || process.env.MODEL_M1;
 
-    const apiKey = process.env.OPENROUTER_API_KEY;
+    const { apiKey, url, headers, providerName } = getAiProviderConfig("Blank Notes Editor");
     if (!apiKey) {
       return NextResponse.json({ error: "Server configuration error: API Key missing" }, { status: 500 });
     }
 
-    const url = "https://openrouter.ai/api/v1/chat/completions";
-
     const response = await fetch(url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${apiKey}`,
-        "HTTP-Referer": "https://blank-page-v1.vercel.app/", // Optional: your site URL
-        "X-Title": "Blank Notes Editor" // Optional: your site name
-      },
+      headers,
       body: JSON.stringify({
         model: model,
         messages: [
@@ -63,7 +57,7 @@ TEXT:
     const data = await response.json();
 
     if (!response.ok) {
-      return NextResponse.json({ error: data.error?.message || "OpenRouter API Error" }, { status: response.status });
+      return NextResponse.json({ error: data.error?.message || `${providerName} API Error` }, { status: response.status });
     }
 
     const result = data.choices?.[0]?.message?.content || "Translation failed";
@@ -74,7 +68,7 @@ TEXT:
     return NextResponse.json({ result: cleanResult });
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : "Internal Server Error";
-    console.error("OpenRouter Translation Error:", error);
+    console.error("AI Translation Error:", error);
     return NextResponse.json({ error: errorMessage }, { status: 500 });
   }
 }
