@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { Globe, Copy, Check, X, Shield, Clock, AlertCircle, Edit, Lock, ExternalLink, ChevronDown, Key, Eye, EyeOff, QrCode, Download } from "lucide-react";
 import QRCode from "qrcode";
 import DOMPurify from "dompurify";
+import { trackEvent } from "@/lib/analytics";
 
 const EXPIRY_OPTIONS = [
   { value: "onetime", label: "One Time View" },
@@ -156,6 +157,11 @@ export default function PublishModal({ isOpen, onClose, editorContent, onPublish
       }
 
       setPublishResult(data.data);
+      trackEvent("page_publish", {
+        is_editable: isEditable,
+        is_protected: Boolean(password),
+        one_time_view: expiresHours === "onetime",
+      });
       onPublishSuccess?.();
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : "Something went wrong while publishing";
@@ -167,7 +173,7 @@ export default function PublishModal({ isOpen, onClose, editorContent, onPublish
 
   const handleCopyLink = () => {
     if (!publishResult) return;
-    const origin = typeof window !== "undefined" ? window.location.origin : "https://blank-page-v1.vercel.app";
+    const origin = typeof window !== "undefined" ? window.location.origin : "https://blanknotes.tech";
     const fullUrl = `${origin}/${publishResult.customUrl}`;
     navigator.clipboard.writeText(fullUrl);
     setCopied(true);
@@ -176,7 +182,7 @@ export default function PublishModal({ isOpen, onClose, editorContent, onPublish
 
   const shareUrl = typeof window !== "undefined"
     ? `${window.location.origin}/${publishResult?.customUrl}`
-    : `https://blank-page-v1.vercel.app/${publishResult?.customUrl}`;
+    : `https://blanknotes.tech/${publishResult?.customUrl}`;
 
   if (!isOpen) return null;
 

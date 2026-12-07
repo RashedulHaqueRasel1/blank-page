@@ -1,9 +1,26 @@
 import type { Metadata } from "next";
 import StaticInfoPage from "@/components/website/Common/StaticInfoPage";
+import { SITE_NAME, SITE_URL } from "@/lib/seo";
+
+const ABOUT_TITLE = "About";
+const ABOUT_DESCRIPTION =
+  "Explore Blank Notes features, who it is for, and how to use the editor, publishing, backup, and sharing tools effectively.";
 
 export const metadata: Metadata = {
-  title: "About | Blank Notes",
-  description: "Explore Blank Notes features, who it is for, and how to use the editor, publishing, backup, and sharing tools effectively.",
+  title: ABOUT_TITLE,
+  description: ABOUT_DESCRIPTION,
+  alternates: {
+    canonical: "/about",
+  },
+  openGraph: {
+    title: `${ABOUT_TITLE} | ${SITE_NAME}`,
+    description: ABOUT_DESCRIPTION,
+    url: `${SITE_URL}/about`,
+  },
+  twitter: {
+    title: `${ABOUT_TITLE} | ${SITE_NAME}`,
+    description: ABOUT_DESCRIPTION,
+  },
 };
 
 const sections = [
