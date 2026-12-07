@@ -1,9 +1,26 @@
 import type { Metadata } from "next";
 import StaticInfoPage from "@/components/website/Common/StaticInfoPage";
+import { SITE_NAME, SITE_URL } from "@/lib/seo";
+
+const UPDATES_TITLE = "Updates";
+const UPDATES_DESCRIPTION =
+  "Browse the latest product improvements, feature releases, and design updates across Blank Notes.";
 
 export const metadata: Metadata = {
-  title: "Updates | Blank Notes",
-  description: "Browse the latest product improvements, feature releases, and design updates across Blank Notes.",
+  title: UPDATES_TITLE,
+  description: UPDATES_DESCRIPTION,
+  alternates: {
+    canonical: "/updates",
+  },
+  openGraph: {
+    title: `${UPDATES_TITLE} | ${SITE_NAME}`,
+    description: UPDATES_DESCRIPTION,
+    url: `${SITE_URL}/updates`,
+  },
+  twitter: {
+    title: `${UPDATES_TITLE} | ${SITE_NAME}`,
+    description: UPDATES_DESCRIPTION,
+  },
 };
 
 const sections = [
