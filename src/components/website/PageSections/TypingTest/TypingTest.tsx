@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Hash, Keyboard, Languages, RotateCcw, Timer, Trophy, X } from "lucide-react";
-import type { TypingLanguageOption, TypingTestMode, TypingTestResult } from "@/lib/typing-test";
+import { TYPING_LANGUAGES, type TypingLanguageOption, type TypingTestMode, type TypingTestResult } from "@/lib/typing-test";
+import { trackEvent } from "@/lib/analytics";
+import ControlDropdown from "./ControlDropdown";
 
 const DURATION_OPTIONS = [15, 30, 60, 120];
 const DEFAULT_WORD_OPTIONS = [25, 50, 75, 100, 150, 200];
@@ -20,8 +22,10 @@ interface TypingApiResponse {
 }
 
 export default function TypingTest() {
-  const [languages, setLanguages] = useState<TypingLanguageOption[]>([]);
+  const [languages, setLanguages] = useState<TypingLanguageOption[]>(TYPING_LANGUAGES);
   const [wordOptions, setWordOptions] = useState<number[]>(DEFAULT_WORD_OPTIONS);
+  const [openDropdown, setOpenDropdown] = useState<"mode" | "language" | "limit" | null>(null);
+  const openDropdownRef = useRef<"mode" | "language" | "limit" | null>(null);
   const [testMode, setTestMode] = useState<TypingTestMode>("time");
   const [selectedLanguage, setSelectedLanguage] = useState("English");
   const [selectedDuration, setSelectedDuration] = useState(30);
@@ -170,7 +174,11 @@ export default function TypingTest() {
       setError(message);
     } finally {
       setIsLoading(false);
-      setTimeout(() => focusInput(), 30);
+      setTimeout(() => {
+        if (!openDropdownRef.current) {
+          focusInput();
+        }
+      }, 30);
     }
   };
 
@@ -210,6 +218,12 @@ export default function TypingTest() {
       }
 
       setResult(data.result);
+      trackEvent("typing_test_complete", {
+        language: selectedLanguage,
+        mode: testMode,
+        wpm: data.result?.netWpm ?? 0,
+        accuracy: data.result?.accuracy ?? 0,
+      });
       setShowResultModal(true);
     } catch (submitError) {
       const message = submitError instanceof Error ? submitError.message : "Failed to check typing result";
@@ -320,6 +334,10 @@ export default function TypingTest() {
     }
   };
 
+  useEffect(() => {
+    openDropdownRef.current = openDropdown;
+  }, [openDropdown]);
+
   const currentLanguageMeta = languages.find((language) => language.id === selectedLanguage);
   const targetWordCount = targetText ? targetText.trim().split(/\s+/).filter(Boolean).length : 0;
 
@@ -327,12 +345,11 @@ export default function TypingTest() {
     <section className="relative min-h-screen bg-[var(--editor-bg)] text-[var(--editor-text)] px-4 pb-12 pt-24 transition-colors duration-500">
       <div className="mx-auto w-full max-w-6xl">
         <div
-          onClick={focusInput}
-          className="relative overflow-hidden rounded-[34px] border border-[var(--border-color)] bg-[var(--editor-bg)] shadow-[0_24px_80px_rgba(0,0,0,0.05)] transition-colors"
+          className="relative rounded-[34px] border border-[var(--border-color)] bg-[var(--editor-bg)] shadow-[0_24px_80px_rgba(0,0,0,0.05)] transition-colors"
         >
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.14),transparent_38%)]" />
+          <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[34px] bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.14),transparent_38%)]" />
           <div className="relative px-6 py-6 md:px-10 md:py-8">
-            <div className="mb-8 flex flex-col gap-5">
+            <div className="relative z-30 mb-8 flex flex-col gap-5">
               <div className="flex flex-wrap items-center gap-3 text-[11px] uppercase tracking-[0.24em] opacity-60">
                 <span className="inline-flex items-center gap-2 rounded-full border border-[var(--border-color)] px-3 py-1">
                   <Keyboard size={13} />
@@ -344,105 +361,101 @@ export default function TypingTest() {
 
               <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
                 <div className="flex flex-wrap items-center gap-3 md:gap-4">
-                  <label className="flex items-center gap-2 rounded-full border border-[var(--border-color)] bg-[var(--navbar-bg)] px-4 py-2.5 text-sm backdrop-blur-xl">
-                    <span className="opacity-55">Mode</span>
-                    <select
-                      value={testMode}
-                      onChange={(event) => {
-                        const mode = event.target.value as TypingTestMode;
-                        setTestMode(mode);
-                        resetRunState();
+                  <ControlDropdown
+                    label="Mode"
+                    value={testMode}
+                    options={[
+                      { value: "time", label: "Time" },
+                      { value: "words", label: "Words" },
+                    ]}
+                    isOpen={openDropdown === "mode"}
+                    onToggle={() => setOpenDropdown((prev) => (prev === "mode" ? null : "mode"))}
+                    onClose={() => setOpenDropdown(null)}
+                    onSelect={(value) => {
+                      const mode = value as TypingTestMode;
+                      setTestMode(mode);
+                      resetRunState();
+                      void loadTest({
+                        language: selectedLanguage,
+                        duration: selectedDuration,
+                        mode,
+                        wordTarget: selectedWordTarget,
+                      });
+                    }}
+                  />
+
+                  <ControlDropdown
+                    label="Language"
+                    value={selectedLanguage}
+                    options={languages.map((language) => ({
+                      value: language.id,
+                      label: language.label,
+                    }))}
+                    isOpen={openDropdown === "language"}
+                    onToggle={() => setOpenDropdown((prev) => (prev === "language" ? null : "language"))}
+                    onClose={() => setOpenDropdown(null)}
+                    onSelect={(language) => {
+                      setSelectedLanguage(language);
+                      void loadTest({
+                        language,
+                        duration: selectedDuration,
+                        mode: testMode,
+                        wordTarget: selectedWordTarget,
+                      });
+                    }}
+                  />
+
+                  {testMode === "time" ? (
+                    <ControlDropdown
+                      label="Time"
+                      value={String(selectedDuration)}
+                      options={DURATION_OPTIONS.map((duration) => ({
+                        value: String(duration),
+                        label: `${duration}s`,
+                      }))}
+                      isOpen={openDropdown === "limit"}
+                      onToggle={() => setOpenDropdown((prev) => (prev === "limit" ? null : "limit"))}
+                      onClose={() => setOpenDropdown(null)}
+                      onSelect={(value) => {
+                        const duration = Number(value);
+                        setSelectedDuration(duration);
                         void loadTest({
                           language: selectedLanguage,
-                          duration: selectedDuration,
-                          mode,
-                          wordTarget: selectedWordTarget,
-                        });
-                      }}
-                      className="bg-transparent font-medium outline-none"
-                    >
-                      <option value="time">Time</option>
-                      <option value="words">Words</option>
-                    </select>
-                  </label>
-
-                  <label className="flex items-center gap-2 rounded-full border border-[var(--border-color)] bg-[var(--navbar-bg)] px-4 py-2.5 text-sm backdrop-blur-xl">
-                    <span className="opacity-55">Language</span>
-                    <select
-                      value={selectedLanguage}
-                      onChange={(event) => {
-                        const language = event.target.value;
-                        setSelectedLanguage(language);
-                        void loadTest({
-                          language,
-                          duration: selectedDuration,
+                          duration,
                           mode: testMode,
                           wordTarget: selectedWordTarget,
                         });
                       }}
-                      className="bg-transparent font-medium outline-none"
-                    >
-                      {languages.map((language) => (
-                        <option key={language.id} value={language.id}>
-                          {language.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  {testMode === "time" ? (
-                    <label className="flex items-center gap-2 rounded-full border border-[var(--border-color)] bg-[var(--navbar-bg)] px-4 py-2.5 text-sm backdrop-blur-xl">
-                      <span className="opacity-55">Time</span>
-                      <select
-                        value={selectedDuration}
-                        onChange={(event) => {
-                          const duration = Number(event.target.value);
-                          setSelectedDuration(duration);
-                          void loadTest({
-                            language: selectedLanguage,
-                            duration,
-                            mode: testMode,
-                            wordTarget: selectedWordTarget,
-                          });
-                        }}
-                        className="bg-transparent font-medium outline-none"
-                      >
-                        {DURATION_OPTIONS.map((duration) => (
-                          <option key={duration} value={duration}>
-                            {duration}s
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    />
                   ) : (
-                    <label className="flex items-center gap-2 rounded-full border border-[var(--border-color)] bg-[var(--navbar-bg)] px-4 py-2.5 text-sm backdrop-blur-xl">
-                      <Hash size={15} className="opacity-55" />
-                      <span className="opacity-55">Words</span>
-                      <select
-                        value={selectedWordTarget}
-                        onChange={(event) => {
-                          const wordTarget = Number(event.target.value);
-                          setSelectedWordTarget(wordTarget);
-                          void loadTest({
-                            language: selectedLanguage,
-                            duration: selectedDuration,
-                            mode: testMode,
-                            wordTarget,
-                          });
-                        }}
-                        className="bg-transparent font-medium outline-none"
-                      >
-                        {wordOptions.map((wordTarget) => (
-                          <option key={wordTarget} value={wordTarget}>
-                            {wordTarget} words
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <ControlDropdown
+                      label="Words"
+                      icon={<Hash size={15} className="opacity-55" />}
+                      value={String(selectedWordTarget)}
+                      options={wordOptions.map((wordTarget) => ({
+                        value: String(wordTarget),
+                        label: `${wordTarget} words`,
+                      }))}
+                      isOpen={openDropdown === "limit"}
+                      onToggle={() => setOpenDropdown((prev) => (prev === "limit" ? null : "limit"))}
+                      onClose={() => setOpenDropdown(null)}
+                      onSelect={(value) => {
+                        const wordTarget = Number(value);
+                        setSelectedWordTarget(wordTarget);
+                        void loadTest({
+                          language: selectedLanguage,
+                          duration: selectedDuration,
+                          mode: testMode,
+                          wordTarget,
+                        });
+                      }}
+                    />
                   )}
 
                   <button
+                    type="button"
                     onClick={() => {
+                      setOpenDropdown(null);
                       resetRunState();
                       void loadTest({
                         language: selectedLanguage,
@@ -488,7 +501,10 @@ export default function TypingTest() {
               {result && <span>{result.netWpm} net wpm</span>}
             </div>
 
-            <div className="relative min-h-[62vh] md:min-h-[68vh]">
+            <div
+              onClick={focusInput}
+              className="relative min-h-[62vh] md:min-h-[68vh] cursor-text"
+            >
               <textarea
                 ref={textareaRef}
                 value={typedText}
