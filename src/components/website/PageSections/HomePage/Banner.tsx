@@ -10,6 +10,7 @@ import DrawOverlay from "@/components/website/Common/DrawOverlay";
 import { TYPING_LANGUAGES } from "@/lib/typing-test";
 import { copyCodeBlockFromTarget, createCodeBlockHtml, createReadmeTemplateHtml, deleteCodeBlockFromTarget, handleCodeTabSwitch, initializeCodeBlocks, isLikelyCodeSnippet, syncCodeBlockScroll, updateCodeBlockPresentation } from "@/lib/code-blocks";
 import { getTextareaSelectionRect } from "@/lib/textarea-selection";
+import { trackEvent } from "@/lib/analytics";
 
 const DB_NAME = "EditorDB";
 const STORE_NAME = "Documents";
@@ -622,6 +623,10 @@ export default function Banner() {
       }
 
       setTranslationResult(data.result || "Translation failed");
+      trackEvent("ai_translate", {
+        target_lang: targetLang,
+        model_tier: selectedModel,
+      });
     } catch (error) {
       console.error("Translation Error:", error);
       const errorMessage = error instanceof Error ? error.message : "Failed to translate";

@@ -1,9 +1,26 @@
 import type { Metadata } from "next";
 import StaticInfoPage from "@/components/website/Common/StaticInfoPage";
+import { SITE_NAME, SITE_URL } from "@/lib/seo";
+
+const TERMS_TITLE = "Terms & Privacy";
+const TERMS_DESCRIPTION =
+  "Read the terms, content responsibilities, privacy approach, and data handling practices for using Blank Notes.";
 
 export const metadata: Metadata = {
-  title: "Terms | Blank Notes",
-  description: "Read the terms, content responsibilities, privacy approach, and data handling practices for using Blank Notes.",
+  title: TERMS_TITLE,
+  description: TERMS_DESCRIPTION,
+  alternates: {
+    canonical: "/terms",
+  },
+  openGraph: {
+    title: `${TERMS_TITLE} | ${SITE_NAME}`,
+    description: TERMS_DESCRIPTION,
+    url: `${SITE_URL}/terms`,
+  },
+  twitter: {
+    title: `${TERMS_TITLE} | ${SITE_NAME}`,
+    description: TERMS_DESCRIPTION,
+  },
 };
 
 const sections = [
