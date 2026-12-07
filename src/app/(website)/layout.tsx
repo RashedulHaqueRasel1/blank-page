@@ -1,20 +1,9 @@
-import type { Metadata } from "next";
 import "../globals.css";
 
-export const metadata: Metadata = {
-  title: "Blank Notes",
-  description:
-    "Blank Notes for writing",
-};
-
-export default function RootLayout({
+export default function WebsiteLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  return (
-    <>
-      {children}
-    </>
-  );
+  return <>{children}</>;
 }
